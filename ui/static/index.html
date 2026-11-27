@@ -27,6 +27,10 @@
       <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--accent)"/><rect x="5" y="7" width="14" height="8" rx="1.5" fill="#fff"/><rect x="21" y="7" width="6" height="8" rx="1.5" fill="#fff" opacity=".6"/><rect x="5" y="17" width="8" height="8" rx="1.5" fill="#fff" opacity=".6"/><rect x="15" y="17" width="12" height="8" rx="1.5" fill="#fff"/></svg>
       <span>homelab-cache</span>
     </a>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Kind of cache" hidden>
+      <button class="tab" id="tab-docker" type="button" role="tab" data-tab="docker" aria-selected="true">Docker registries<span class="tab-n" id="tab-docker-n"></span></button>
+      <button class="tab" id="tab-apt" type="button" role="tab" data-tab="apt" aria-selected="false" tabindex="-1">apt mirrors<span class="tab-n" id="tab-apt-n"></span></button>
+    </nav>
     <div class="actions">
       <button class="btn" id="connect" type="button">Connect a client</button>
       <button class="btn" id="refresh" type="button">Rescan</button>
@@ -49,7 +53,6 @@
         <input id="q" type="search" placeholder="Filter by image or tag" aria-label="Filter by image or tag" autocomplete="off">
         <span class="count" id="count"></span>
         <button class="btn danger-outline" id="bulk" type="button" hidden></button>
-        <button class="btn danger-outline" id="bulk-apt" type="button" hidden></button>
       </div>
       <div class="table-wrap" id="table"></div>
     </main>

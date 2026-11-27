@@ -11,9 +11,13 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  const TAB_KEY = 'registry-cache-tab';
+  const loadTab = () => { try { return localStorage.getItem(TAB_KEY) === 'apt' ? 'apt' : 'docker'; } catch (e) { return 'docker'; } };
   const state = {
     data: null,
     error: null,
+    tab: loadTab(),           // 'docker' or 'apt': the two kinds of cache each have their own tab
+    last: {},                 // what was selected on each tab, restored when switching back
     reg: 'all',
     q: '',
     sort: { key: 'size', dir: 'desc' },
@@ -100,6 +104,31 @@
   // apt mirrors are listed after the registries; their rail entries use the id `apt:<mirror id>`.
   const aptMirrors = () => (state.data && state.data.apt && state.data.apt.mirrors) || [];
   const aptBytes = () => aptMirrors().reduce((s, m) => s + m.disk_bytes, 0);
+  // "All apt mirrors" is offered when it differs from the single mirror: several mirrors, or files of removed ones.
+  const aptHasAll = () => aptMirrors().length > 1 || !!(state.data && state.data.apt && state.data.apt.unlisted_bytes);
+  const defaultAptReg = () => (aptHasAll() || !aptMirrors().length ? 'apt:*' : `apt:${aptMirrors()[0].id}`);
+
+  function setTab(tab) {
+    if (tab === state.tab) return;
+    state.last[state.tab] = state.reg;
+    state.tab = tab;
+    state.reg = state.last[tab] || (tab === 'apt' ? defaultAptReg() : 'all');
+    state.q = '';
+    try { localStorage.setItem(TAB_KEY, tab); } catch (e) { /* storage blocked */ }
+    render();
+  }
+
+  function renderTabs() {
+    const hasApt = aptMirrors().length > 0;
+    $('#tabs').hidden = !hasApt;
+    $('#tab-docker-n').textContent = registries().length;
+    $('#tab-apt-n').textContent = aptMirrors().length;
+    for (const t of ['docker', 'apt']) {
+      const el = $(`#tab-${t}`);
+      el.setAttribute('aria-selected', String(state.tab === t));
+      el.tabIndex = state.tab === t ? 0 : -1;
+    }
+  }
   // `apt:*` is the combined "All apt mirrors" view: one mirror-shaped object that adds up all of them.
   // `*` cannot appear in a mirror id, so it never clashes. Built once per scan, not once per render.
   let aptAllMemo = { data: null, view: null };
@@ -118,7 +147,7 @@
   }
   function aptMirror() {
     if (!state.data || !String(state.reg).startsWith('apt:')) return null;
-    if (state.reg === 'apt:*') return aptMirrors().length > 1 ? aptAllView() : null;
+    if (state.reg === 'apt:*') return aptHasAll() ? aptAllView() : null;
     return aptMirrors().find((m) => m.id === state.reg.slice(4)) || null;
   }
   function aptRows() {
@@ -252,9 +281,8 @@
     const tags = regs.reduce((s, r) => s + r.tag_count, 0);
     const p = fmtParts(total);
     const d = state.data.disk;
-    const aptAll = state.reg === 'all' && aptBytes() ? ` Another ${fmtBytes(aptBytes())} is apt packages, listed under apt mirrors.` : '';
     const lede = state.reg === 'all'
-      ? `on disk across ${plural(regs.length, 'registry')}, holding ${plural(images, 'image')} and ${plural(tags, 'tag')}.${aptAll}`
+      ? `on disk across ${plural(regs.length, 'registry')}, holding ${plural(images, 'image')} and ${plural(tags, 'tag')}.`
       : `on disk for ${esc(regs[0] ? regs[0].name : '')}, holding ${plural(images, 'image')} and ${plural(tags, 'tag')}.`;
     const pct = d && d.total ? Math.min(100, (d.used / d.total) * 100) : 0;
     // The size limit applies to the whole cache, whichever registry is selected.
@@ -332,16 +360,18 @@
         <span class="reg-meta">${meta}</span>
         <span class="share"><i style="width:${(share * 100).toFixed(1)}%"></i></span>
       </button>`;
+    if (state.tab === 'apt') {
+      el.innerHTML = (aptHasAll() ? item('apt:*', 'All apt mirrors', `${plural(apt.length, 'mirror')}, ${plural(apt.reduce((t, m) => t + m.pkg_count, 0), 'package')}`,
+        aptBytes(), 1, 'var(--ink)', 'all') : '')
+        + apt.map((m, i) => item(`apt:${m.id}`, m.name,
+          `${esc(m.host)}, ${plural(m.pkg_count, 'package')}`, m.disk_bytes, m.disk_bytes / aptTotal, colorOf(i))).join('');
+      return;
+    }
     el.innerHTML = item('all', 'All registries',
       `${plural(regs.reduce((s, r) => s + r.repo_count, 0), 'image')}`, regs.reduce((s, r) => s + r.disk_bytes, 0), 1, 'var(--ink)', 'all')
       + regs.map((r, i) => item(r.id, r.name,
         `${esc(r.upstream || 'unknown upstream')}, ${plural(r.repo_count, 'image')}`,
-        r.disk_bytes, r.disk_bytes / total, colorOf(i))).join('')
-      + (apt.length ? `<div class="rail-label">apt mirrors</div>`
-        + (apt.length > 1 ? item('apt:*', 'All apt mirrors', `${plural(apt.length, 'mirror')}, ${plural(apt.reduce((t, m) => t + m.pkg_count, 0), 'package')}`,
-          aptBytes(), 1, 'var(--ink)', 'all') : '')
-        + apt.map((m, i) => item(`apt:${m.id}`, m.name,
-        `${esc(m.host)}, ${plural(m.pkg_count, 'package')}`, m.disk_bytes, m.disk_bytes / aptTotal, colorOf(regs.length + i))).join('') : '');
+        r.disk_bytes, r.disk_bytes / total, colorOf(i))).join('');
   }
 
   /* ---- hit and miss statistics: [hits, misses, bytes from cache, bytes from upstream, failed requests] */
@@ -452,15 +482,10 @@
 
   function renderBulk() {
     const btn = $('#bulk');
-    const aptBtn = $('#bulk-apt');
     const am = aptMirror();
-    const aptAnything = aptMirrors().some((m) => m.files > 0) || !!(state.data && state.data.apt && state.data.apt.unlisted_bytes);
-    // The whole-cache buttons: docker on the registry overview, apt on the overview and on any apt mirror
-    // (when there is more than one mirror, so it differs from the mirror's own button).
-    aptBtn.textContent = 'Delete entire apt cache…';
-    aptBtn.hidden = !canDelete() || !state.data || !aptAnything || !(state.reg === 'all' || (am && !am.all && aptMirrors().length > 1));
     if (am) {
-      // On "All apt mirrors" the main button is the whole-apt-cache one, so the second button is not needed.
+      // Each tab has one button: all of that kind of cache, or the selected registry or mirror.
+      const aptAnything = aptMirrors().some((m) => m.files > 0) || !!(state.data.apt && state.data.apt.unlisted_bytes);
       btn.hidden = !canDelete() || !(am.all ? aptAnything : am.files);
       btn.textContent = am.all ? 'Delete entire apt cache…' : `Delete all in ${am.name}…`;
       return;
@@ -574,7 +599,7 @@
       return;
     }
     const max = Math.max(...rows.map((p) => p.size), 1);
-    const colorFor = (id) => colorOf(registries().length + Math.max(0, aptMirrors().findIndex((x) => x.id === id)));
+    const colorFor = (id) => colorOf(Math.max(0, aptMirrors().findIndex((x) => x.id === id)));
     const body = rows.map((p) => {
       const mid = p.mirror || m.id;
       const color = colorFor(mid);
@@ -671,6 +696,7 @@
     const q = $('#q');
     const label = aptMirror() ? 'Filter by package name' : 'Filter by image or tag';
     if (q.placeholder !== label) { q.placeholder = label; q.setAttribute('aria-label', label); }
+    renderTabs();
     renderBanner();
     renderHero();
     renderStrip();
@@ -696,7 +722,12 @@
       state.error = err.message || String(err);
     }
     if (force) { btn.disabled = false; btn.textContent = 'Rescan'; }
-    if (state.reg !== 'all' && !registries().some((r) => r.id === state.reg) && !aptMirror()) state.reg = 'all';
+    if (state.tab === 'apt' && !aptMirrors().length) { state.tab = 'docker'; state.reg = 'all'; }
+    if (state.tab === 'apt') {
+      if (!aptMirror()) state.reg = defaultAptReg();
+    } else if (state.reg !== 'all' && !registries().some((r) => r.id === state.reg)) {
+      state.reg = 'all';
+    }
     render();
   }
 
@@ -1059,8 +1090,9 @@
   }
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-action],[data-hosts],[data-apt-hosts],[data-gaps],[data-del-scope],[data-range]');
+    const t = e.target.closest('[data-tab],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-action],[data-hosts],[data-apt-hosts],[data-gaps],[data-del-scope],[data-range]');
     if (!t) return;
+    if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.dataset.reg !== undefined) { state.reg = t.dataset.reg; render(); }
     else if (t.dataset.toggle !== undefined) {
       const k = t.dataset.toggle;
@@ -1109,7 +1141,17 @@
   $('#q').addEventListener('input', (e) => { state.q = e.target.value; renderTable(); });
   $('#refresh').addEventListener('click', () => load(true));
   $('#connect').addEventListener('click', openConnect);
-  $('#bulk-apt').addEventListener('click', () => openConfirm({ scope: 'apt_all' }));
+  $('#tabs').addEventListener('keydown', (e) => {
+    const order = ['docker', 'apt'];
+    let next = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') next = order[(order.indexOf(state.tab) + 1) % order.length];
+    else if (e.key === 'Home') next = 'docker';
+    else if (e.key === 'End') next = 'apt';
+    if (!next) return;
+    e.preventDefault();
+    setTab(next);
+    $(`#tab-${next}`).focus();
+  });
   $('#bulk').addEventListener('click', () => {
     const am = aptMirror();
     if (am) openConfirm(am.all ? { scope: 'apt_all' } : { scope: 'apt_mirror', mirror: am.id });

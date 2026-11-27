@@ -71,6 +71,14 @@ button, input { font: inherit; color: inherit; }
 .brand { white-space: nowrap; display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none;
          font: 600 19px/1 var(--serif); }
 .actions { display: flex; align-items: center; gap: 8px; }
+.tabs { display: flex; gap: 4px; align-self: stretch; margin: 0 auto 0 8px; }
+.tab { font: 600 14px var(--sans); color: var(--muted); background: none; border: 0; border-bottom: 3px solid transparent;
+       padding: 0 14px; cursor: pointer; white-space: nowrap; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+.tab-n { margin-left: 7px; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); color: var(--muted); font-weight: 500; font-size: 12px; }
+@media (max-width: 720px) { .tabs { order: 3; flex-basis: 100%; margin: 0; } .tab { flex: 1; padding: 10px 6px; } }
 .btn, .icon-btn {
   border: 1px solid var(--line); background: var(--surface); border-radius: 8px; cursor: pointer;
 }
@@ -248,7 +256,6 @@ dialog::backdrop { background: rgba(8, 14, 20, .6); }
 .btn.danger:hover { filter: brightness(1.08); border-color: var(--danger); }
 .btn.danger[disabled] { opacity: .45; cursor: not-allowed; filter: none; }
 .btn.danger-outline { color: var(--danger); border-color: var(--danger); background: transparent; margin-left: auto; }
-.btn.danger-outline + .btn.danger-outline { margin-left: 0; }
 .btn.danger-outline:hover { background: var(--danger-soft); border-color: var(--danger); }
 .icon-btn.small { display: inline-grid; vertical-align: middle; width: 30px; height: 30px; border-color: transparent; background: transparent; color: var(--muted); }
 .icon-btn.small:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }

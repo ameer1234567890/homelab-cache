@@ -401,7 +401,7 @@ Also check that the machine really installs through the cache: `apt-get install 
 
 ### What to know
 
-- **apt has its own entries in the web UI** (see [apt in the web UI](#apt-in-the-web-ui)), but it is separate from the registries: it does not appear in "All registries", the strip of largest images or "Delete entire docker cache" (which has its own "Delete entire apt cache" button next to it), and it does not count toward `CACHE_MAX_SIZE`. Its limit is `APT_MAX_SIZE`.
+- **apt has its own tab in the web UI** (see [apt in the web UI](#apt-in-the-web-ui)). It is separate from the registries: it does not appear on the Docker registries tab, and it does not count toward `CACHE_MAX_SIZE`. Its limit is `APT_MAX_SIZE`.
 - **Clear it:** `docker compose stop && rm -rf data/.apt-cache && docker compose start`.
 - **Only the names in `APT_REPOSITORIES` are cached.** A mirror that is not listed still works if the client resolves it to the real address, but is not cached. If a client resolves an unlisted name to the cache, it gets the web UI instead.
 - **`HTTP_PROXY` and `HTTPS_PROXY` do not apply to apt.** nginx connects to the mirrors directly, using the container's DNS (`UPSTREAM_DNS`). Registry traffic is unaffected.
@@ -416,7 +416,7 @@ Also check that the machine really installs through the cache: `apt-get install 
 - **Who pulled it:** for every tag, which host requested it first and which hosts pulled it afterwards ([details below](#who-pulled-what)).
 - **Why something is missing:** when a platform or layer is not cached, the reason is shown next to it ([details below](#why-some-layers-are-not-cached)).
 - **Deleting:** remove one tag, a whole image, everything from one registry, the entire docker cache or the entire apt cache, each behind a warning dialog ([details below](#deleting-from-the-cache)).
-- **apt mirrors:** each mirror has its own entry in the list. Select it to see the cached packages, the size on disk and the same cache performance panel ([details below](#apt-in-the-web-ui)).
+- **Two tabs:** **Docker registries** and **apt mirrors** each have their own list, statistics and delete buttons. The apt tab only appears when apt caching is on, and the page remembers which tab you used last. It shows the cached packages, the size on disk and the same cache performance panel ([details below](#apt-in-the-web-ui)).
 - **Light and dark mode.** The toggle is saved in the browser (`localStorage`); with no saved choice the UI follows your operating system.
 
 Sizes are read straight from the registries' storage, because the tag API of a pull-through registry asks the upstream and cannot say what is cached locally. They are compressed bytes on disk. A multi-arch tag counts only platforms that have actually been pulled. The large headline number is real disk usage, so layers shared between images count once there; per-image sizes can add up to more.
@@ -425,7 +425,7 @@ The table lists tagged images. Content that was only ever pulled by digest (`ima
 
 ### apt in the web UI
 
-Under **apt mirrors** in the list on the left there is one entry per mirror in `APT_REPOSITORIES`, with its size and number of cached packages. With two or more mirrors, an **All apt mirrors** entry at the top adds them all up: one list of every cached package (with a Mirror column, searchable by mirror name too), combined statistics and a single **Delete entire apt cache** button. Select a mirror, or All apt mirrors, to see:
+The **apt mirrors** tab at the top of the page (next to **Docker registries**; it only appears when apt caching is on) has the same layout as the Docker tab. The list on the left has one entry per mirror in `APT_REPOSITORIES`, with its size and number of cached packages. With two or more mirrors, an **All apt mirrors** entry at the top adds them all up: one list of every cached package (with a Mirror column, searchable by mirror name too), combined statistics and a single **Delete entire apt cache** button. Select a mirror, or All apt mirrors, to see:
 
 - **The cached packages**: name, version, architecture, size and when the cache stored it, searchable and sortable. A package is a `.deb`, `.udeb` or `.ddeb` file. Everything else the mirror serves (`InRelease`, `Packages.xz`, `by-hash` files) is counted as **index files** in one line under the table, because apt refreshes those by itself.
 - **Who requested it**: the **First requested by** column shows which client made the cache download the package from the mirror, and how many later requests from how many hosts were answered from the cache. Click it for the request history: the first client with the time and its apt version, then a table of every later client with its request count and last request. It is the apt counterpart of "First pulled by" for Docker images, and client addresses get friendly names from `clients.conf` in the same way.
@@ -498,10 +498,10 @@ These operations each have their own confirmation dialog that explains what will
 | Delete one tag               | Trash icon on a tag row                                      |                                       |
 | Delete an image (all tags)   | Trash icon on the image row                                  |                                       |
 | Delete everything in a registry | Select the registry, then **Delete all in ...**           | Tick "I understand" to enable Delete  |
-| Delete the entire docker cache | Select **All registries**, then **Delete entire docker cache** | Tick "I understand" to enable Delete |
+| Delete the entire docker cache | On the **Docker registries** tab, select **All registries**, then **Delete entire docker cache** | Tick "I understand" to enable Delete |
 | Delete one apt package       | Select the mirror, then the trash icon on a package row      |                                       |
 | Delete everything for an apt mirror | Select the mirror, then **Delete all in ...**         | Tick "I understand" to enable Delete  |
-| Delete the entire apt cache  | Select **All registries**, any apt mirror or **All apt mirrors**, then **Delete entire apt cache** | Tick "I understand" to enable Delete |
+| Delete the entire apt cache  | On the **apt mirrors** tab, select **All apt mirrors**, then **Delete entire apt cache** | Tick "I understand" to enable Delete |
 
 Cancel is focused by default, so pressing Enter in the dialog never deletes.
 
