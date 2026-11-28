@@ -330,7 +330,8 @@
 
   function renderStrip() {
     const el = $('#strip');
-    if (aptMirror()) { el.innerHTML = ''; return; }
+    const am = aptMirror();
+    if (am) { renderAptStrip(el, am); return; }
     const rows = allRows().filter((r) => r.repo.size > 0).sort((a, b) => b.repo.size - a.repo.size);
     const total = rows.reduce((s, r) => s + r.repo.size, 0);
     if (!total) { el.innerHTML = ''; return; }
@@ -348,7 +349,45 @@
           data-label="${plural(rows.length - top.length, 'smaller image')}" data-size="${rest}"></button>`
       : '';
     el.innerHTML = `<div class="strip" role="group" aria-label="Largest images by size">${seg}${other}</div>
-      <p class="strip-cap" id="cap">The largest images, drawn to scale. Select a block to find it in the list.</p>`;
+      <p class="strip-cap" id="cap" data-default="The largest images, drawn to scale. Select a block to find it in the list.">The largest images, drawn to scale. Select a block to find it in the list.</p>`;
+  }
+
+  // apt: the largest packages, drawn to scale, coloured by mirror. The grey block is everything else on disk:
+  // smaller packages and the index files apt needs.
+  function renderAptStrip(el, m) {
+    const sizeable = m.packages.filter((p) => p.size > 0).sort((a, b) => b.size - a.size);
+    const top = sizeable.slice(0, MAX_SEGMENTS);
+    const topBytes = top.reduce((t, p) => t + p.size, 0);
+    const total = Math.max(m.disk_bytes, topBytes);
+    if (!total) { el.innerHTML = ''; return; }
+    const rest = total - topBytes;
+    const colorFor = (id) => colorOf(Math.max(0, aptMirrors().findIndex((x) => x.id === id)));
+    const seg = top.map((p) => {
+      const mid = p.mirror || m.id;
+      const label = `${p.name} ${p.version}${m.all ? ` (${p.mirrorName})` : ''}`;
+      return `<button class="seg" type="button" style="flex-grow:${p.size};--c:${colorFor(mid)}"
+        data-apt-seg="${esc(p.file)}" data-label="${esc(label)}" data-size="${p.size}"
+        aria-label="${esc(label)}, ${fmtBytes(p.size)}">${(p.size / total) * 100 >= 7 ? esc(p.name) : ''}</button>`;
+    }).join('');
+    const smaller = Math.max(0, m.pkg_count - top.length);
+    const otherLabel = [smaller ? plural(smaller, 'smaller package') : '', m.other_files ? plural(m.other_files, 'index file') : ''].filter(Boolean).join(' and ');
+    const other = rest > 0
+      ? `<button class="seg other" type="button" style="flex-grow:${rest}" tabindex="-1"
+          data-label="${esc(otherLabel || 'everything else')}" data-size="${rest}"></button>`
+      : '';
+    const hint = 'The largest packages, drawn to scale. Select a block to find it in the list.';
+    el.innerHTML = `<div class="strip" role="group" aria-label="Largest packages by size">${seg}${other}</div>
+      <p class="strip-cap" id="cap" data-default="${hint}">${hint}</p>`;
+  }
+  function revealApt(file) {
+    state.q = '';
+    $('#q').value = '';
+    render();
+    const row = document.querySelector(`[data-apt-row="${CSS.escape(file)}"]`);
+    if (row) {
+      row.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      row.classList.add('flash');
+    }
   }
 
   function renderRail() {
@@ -607,7 +646,7 @@
     const body = rows.map((p) => {
       const mid = p.mirror || m.id;
       const color = colorFor(mid);
-      return `<tr class="row">
+      return `<tr class="row" data-apt-row="${esc(p.file)}">
         <td><span class="twirl static"><span class="dot" style="--c:${color}"></span><span class="repo">${esc(p.name)}</span></span></td>
         <td><code>${esc(p.version)}</code></td>
         ${m.all ? `<td class="hide-md">${esc(p.mirrorName)}</td>` : ''}
@@ -1217,7 +1256,7 @@
   }
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-action],[data-hosts],[data-apt-hosts],[data-gaps],[data-del-scope],[data-range]');
+    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-apt-seg],[data-action],[data-hosts],[data-apt-hosts],[data-gaps],[data-del-scope],[data-range]');
     if (!t) return;
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.dataset.devSave !== undefined || t.dataset.devClear !== undefined || t.dataset.devAdd !== undefined) { deviceClick(t); return; }
@@ -1234,6 +1273,7 @@
       renderTable();
     } else if (t.dataset.copy) copyText(t.dataset.copy);
     else if (t.dataset.seg) reveal(t.dataset.seg);
+    else if (t.dataset.aptSeg) revealApt(t.dataset.aptSeg);
     else if (t.dataset.range) {
       state.range = t.dataset.range;
       try { localStorage.setItem(RANGE_KEY, state.range); } catch (err) { /* storage blocked */ }
@@ -1257,7 +1297,7 @@
     if (!cap) return;
     cap.innerHTML = seg
       ? `<b>${esc(seg.dataset.label)}</b>, ${fmtBytes(Number(seg.dataset.size))}`
-      : 'The largest images, drawn to scale. Select a block to find it in the list.';
+      : cap.dataset.default || '';
   }
   document.addEventListener('mouseover', strip);
   document.addEventListener('focusin', strip);
