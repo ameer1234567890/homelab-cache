@@ -509,7 +509,7 @@
             <div><dt>Hit rate</dt><dd>${byData}% of data</dd><dd class="sub">${byCount}% of ${L.noun}s (${hitN.toLocaleString()} of ${requests.toLocaleString()})</dd></div>
             <div><dt>Served from the cache</dt><dd>${fmtBytes(hitB)}</dd></div>
             <div><dt>Fetched from ${L.Upstream}</dt><dd>${fmtBytes(missB)}</dd><dd class="sub">${plural(missN, L.noun)} that were not cached yet</dd></div>
-            ${failN ? `<div class="bad"><dt>Failed requests</dt><dd>${failN.toLocaleString()}</dd><dd class="sub">${L.fail}</dd></div>` : ''}
+            <div${failN ? ' class="bad"' : ''}><dt>Failed requests</dt><dd>${failN.toLocaleString()}</dd><dd class="sub">${failN ? L.fail : 'none in this period'}</dd></div>
           </dl>
         </div>
         <div class="stats-chart">
