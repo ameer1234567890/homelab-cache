@@ -416,7 +416,8 @@ Also check that the machine really installs through the cache: `apt-get install 
 - **Who pulled it:** for every tag, which host requested it first and which hosts pulled it afterwards ([details below](#who-pulled-what)).
 - **Why something is missing:** when a platform or layer is not cached, the reason is shown next to it ([details below](#why-some-layers-are-not-cached)).
 - **Deleting:** remove one tag, a whole image, everything from one registry, the entire docker cache or the entire apt cache, each behind a warning dialog ([details below](#deleting-from-the-cache)).
-- **Two tabs:** **Docker registries** and **apt mirrors** each have their own list, statistics and delete buttons. The apt tab only appears when apt caching is on, and the page remembers which tab you used last. It shows the cached packages, the size on disk and the same cache performance panel ([details below](#apt-in-the-web-ui)).
+- **Look:** a flat, card-based design in a light and a dark theme (the sun/moon button in the header switches, and the choice is remembered). Text uses Inter when it is installed on the computer viewing the page and the system font otherwise; no web fonts are downloaded, so the page works fully offline.
+- **Three tabs:** **Docker registries**, **apt mirrors** and **Devices**. The first two each have their own list, statistics and delete buttons; Devices is where you name your machines ([below](#naming-devices)). The apt tab only appears when apt caching is on, and the page remembers which tab you used last. It shows the cached packages, the size on disk and the same cache performance panel ([details below](#apt-in-the-web-ui)).
 - **Light and dark mode.** The toggle is saved in the browser (`localStorage`); with no saved choice the UI follows your operating system.
 
 Sizes are read straight from the registries' storage, because the tag API of a pull-through registry asks the upstream and cannot say what is cached locally. They are compressed bytes on disk. A multi-arch tag counts only platforms that have actually been pulled. The large headline number is real disk usage, so layers shared between images count once there; per-image sizes can add up to more.
@@ -443,13 +444,22 @@ How it works: nginx writes one JSON line per apt request to `data/.registry-cach
 - **Deleting is immediate.** nginx notices the missing file the next time a client asks for it and fetches it from the mirror again.
 - **Only mirrors in `APT_REPOSITORIES` are listed.** Files cached for a mirror that you have since removed from the list still use disk space and count toward the limit, but they are not shown. Clear them with `rm -rf data/.apt-cache` (container stopped) if you do not need them.
 
+### Naming devices
+
+Client addresses are hard to recognise, so the **Devices** tab lets you give each one a name. The name then replaces the address everywhere the UI says who requested or used something: the Docker pull history and "First pulled by", and the apt "First requested by" column and request history. An address that has no name is shown as the address.
+
+- **The list** shows every address that has used the cache (Docker or apt), with the client software it identified itself as (`docker 24.0.7`, `apt 2.6.1`), what it used, and when it was last seen. Addresses appear as soon as they make a request.
+- **Naming**: type a name next to an address and press Enter or **Save** (up to 60 characters). **Clear** removes the name again. To name a machine that has not used the cache yet, use **Add device** with its address (IPv4 or IPv6).
+- **Where names are kept**: names set here are saved in `data/.registry-cache/devices.json` and survive restarts and upgrades. `clients.conf` still works as before and is read-only. When an address has a name in both places, the one set here wins, and **Clear** goes back to the name in `clients.conf`.
+- **Access**: saving a name needs the same permission as deleting. `UI_ALLOW_DELETE=false` makes the Devices tab read-only (names from `clients.conf` still apply), and with `UI_ADMIN_TOKEN` set the UI asks for the token the first time you save.
+
 ### Who pulled what
 
 Expand an image and look at **First pulled by**. It names the host whose request caused the image to be fetched and cached, and how many later pulls were served from the cache. Select it for the full history: each later host with its number of pulls, when it last pulled, and its client software (`docker/27.3.1`, `containerd/1.7.2`, ...).
 
 How it works: nginx writes one JSON line per registry request to `data/.registry-cache/access.log`, and the UI reads it continuously and keeps its own history next to it (`tracking.json`). The raw log is emptied once it has been read and grows past 20 MB. The history survives restarts and is forgotten for an image when you delete it.
 
-- **Hosts are client addresses**, exactly as nginx sees them. Name them in `clients.conf` (`ip|name`, one per line). It is picked up on the next scan. If a change does not show up, recreate the container (`docker compose up -d --force-recreate`): some editors replace the file, which a single-file mount does not follow.
+- **Hosts are client addresses**, exactly as nginx sees them. Give them names on the [Devices tab](#naming-devices); an address without a name is shown as it is. Behind a NAT or another proxy, every machine behind it shows up as one address.
 - **Behind NAT.** Docker Desktop, another reverse proxy or a load balancer in front of the cache replaces the real client address with its own. Then every pull looks like it came from that device.
 - **A pull counts once**, even though a client sends several requests for it (a check for the tag, then a request for its digest).
 - **Re-cached images start over.** If an image expires and is fetched again, or its tag moves to new content, only requests since then belong to the new copy.
@@ -512,7 +522,7 @@ A registry in proxy mode refuses delete requests over its API, so the UI removes
 **Controls.** Anyone who can reach the UI can delete, so:
 
 - `UI_ADMIN_TOKEN=...` makes the UI ask for that token in the confirmation dialog.
-- `UI_ALLOW_DELETE=false` removes every delete button and makes the server refuse delete requests.
+- `UI_ALLOW_DELETE=false` removes every delete button and makes the server refuse delete requests. It also makes the Devices tab read-only.
 - Delete requests need a custom header that a web page on another site cannot send, and requests from another origin are refused, so a malicious page cannot trigger a delete from a browser on your network.
 - Put the UI behind your own authenticating reverse proxy, or bind it to a trusted interface with `BIND_ADDR`, for anything more.
 
@@ -561,7 +571,7 @@ Set in `.env` (see `.env.example`).
 | `CACHE_TTL`                    | `720h`             | Evict items this long after they were fetched (`0` = never)              |
 | `CACHE_MAX_SIZE`               | _(empty)_          | Upper size limit, e.g. `50GB`; least recently pulled images go first     |
 | `LOG_LEVEL`                    | `error`            | Log level of the registries (see below)                                  |
-| `UI_ALLOW_DELETE`              | `true`             | `false` switches deleting from the UI off completely                     |
+| `UI_ALLOW_DELETE`              | `true`             | `false` switches deleting, and naming devices, in the UI off completely  |
 | `UI_ADMIN_TOKEN`               | _(empty)_          | If set, required to delete from the UI                                   |
 | `TLS_SANS`                     | _(empty)_          | Extra names/IPs, only for a generated certificate                        |
 | `HUB_USERNAME`, `HUB_PASSWORD` | _(empty)_          | Docker Hub login, to avoid the anonymous pull limit                      |

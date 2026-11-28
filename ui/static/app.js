@@ -12,7 +12,7 @@
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const TAB_KEY = 'registry-cache-tab';
-  const loadTab = () => { try { return localStorage.getItem(TAB_KEY) === 'apt' ? 'apt' : 'docker'; } catch (e) { return 'docker'; } };
+  const loadTab = () => { try { const t = localStorage.getItem(TAB_KEY); return t === 'apt' || t === 'devices' ? t : 'docker'; } catch (e) { return 'docker'; } };
   const state = {
     data: null,
     error: null,
@@ -20,6 +20,7 @@
     last: {},                 // what was selected on each tab, restored when switching back
     reg: 'all',
     q: '',
+    devQ: '',
     sort: { key: 'size', dir: 'desc' },
     open: new Set(),
   };
@@ -41,7 +42,7 @@
     const btn = $('#theme');
     btn.setAttribute('aria-label', `Switch to ${next} mode`);
     btn.title = `Switch to ${next} mode`;
-    $('#theme-color').content = theme === 'dark' ? '#0d1319' : '#eef1f4';
+    $('#theme-color').content = theme === 'dark' ? '#0e1217' : '#f6f7f9';
   }
 
   function storedTheme() {
@@ -108,11 +109,13 @@
   const aptHasAll = () => aptMirrors().length > 1 || !!(state.data && state.data.apt && state.data.apt.unlisted_bytes);
   const defaultAptReg = () => (aptHasAll() || !aptMirrors().length ? 'apt:*' : `apt:${aptMirrors()[0].id}`);
 
+  const tabOrder = () => ['docker', ...(aptMirrors().length ? ['apt'] : []), 'devices'];
+
   function setTab(tab) {
     if (tab === state.tab) return;
-    state.last[state.tab] = state.reg;
+    if (state.tab !== 'devices') state.last[state.tab] = state.reg;
     state.tab = tab;
-    state.reg = state.last[tab] || (tab === 'apt' ? defaultAptReg() : 'all');
+    if (tab !== 'devices') state.reg = state.last[tab] || (tab === 'apt' ? defaultAptReg() : 'all');
     state.q = '';
     try { localStorage.setItem(TAB_KEY, tab); } catch (e) { /* storage blocked */ }
     render();
@@ -120,10 +123,11 @@
 
   function renderTabs() {
     const hasApt = aptMirrors().length > 0;
-    $('#tabs').hidden = !hasApt;
+    $('#tab-apt').hidden = !hasApt;
     $('#tab-docker-n').textContent = registries().length;
     $('#tab-apt-n').textContent = aptMirrors().length;
-    for (const t of ['docker', 'apt']) {
+    $('#tab-devices-n').textContent = ((state.data && state.data.devices) || []).length;
+    for (const t of ['docker', 'apt', 'devices']) {
       const el = $(`#tab-${t}`);
       el.setAttribute('aria-selected', String(state.tab === t));
       el.tabIndex = state.tab === t ? 0 : -1;
@@ -677,6 +681,11 @@
     const el = $('#foot');
     if (!state.data || !state.data.scanned_at) { el.textContent = ''; return; }
     const d = state.data;
+    if (state.tab === 'devices') {
+      el.innerHTML = 'Names set here are saved in the state folder (<code>devices.json</code>). Names from <code>clients.conf</code> are read-only defaults; a name set here wins. '
+        + (d.ca_available ? '<a href="/ca.crt">Download the root certificate</a>.' : '');
+      return;
+    }
     el.innerHTML = `Scanned ${ago(d.scanned_at)} in ${d.scan_seconds} s${d.scanning ? ' (rescanning now)' : ''}. `
       + (aptMirror()
         ? 'Sizes are the bytes stored on disk. Cached is when the cache stored the file. Package files are kept for a long time and checked with the mirror again when they expire; unused files are removed after 90 days. '
@@ -698,6 +707,15 @@
     if (q.placeholder !== label) { q.placeholder = label; q.setAttribute('aria-label', label); }
     renderTabs();
     renderBanner();
+    const onDevices = state.tab === 'devices';
+    for (const sel of ['#hero', '#strip', '.layout']) $(sel).hidden = onDevices;
+    $('#devices').hidden = !onDevices;
+    if (onDevices) {
+      $('#stats').hidden = true;
+      renderDevices();
+      renderFoot();
+      return;
+    }
     renderHero();
     renderStrip();
     renderStats();
@@ -882,7 +900,7 @@
       <h3>First pulled by</h3>${initial}
       <h3>Later pulls, served from the cache${a.later_total ? ` (${a.later_total})` : ''}</h3>${later}
       <p class="note">Hosts are the client addresses the cache saw. Behind Docker Desktop, a NAT or another proxy they can show that device's address instead.
-      Give addresses friendly names in <code>clients.conf</code>.${since ? ` Tracking has been recording since ${esc(absDate(since))}.` : ''}</p>`);
+      Give addresses friendly names on the Devices tab.${since ? ` Tracking has been recording since ${esc(absDate(since))}.` : ''}</p>`);
   }
 
   /* ---- apt: who requested a package, who used it later */
@@ -923,8 +941,104 @@
       <h3>First requested by</h3>${initial}
       <h3>Later uses, served from the cache${a.later_total ? ` (${a.later_total})` : ''}</h3>${later}
       <p class="note">Hosts are the client addresses the cache saw. Behind a NAT or another proxy they can show that device's address instead.
-      Give addresses friendly names in <code>clients.conf</code>.${since ? ` Tracking has been recording since ${esc(absDate(since))}.` : ''}
+      Give addresses friendly names on the Devices tab.${since ? ` Tracking has been recording since ${esc(absDate(since))}.` : ''}
       If the cache fetched the package again after it expired, only requests since then are listed.</p>`);
+  }
+
+  /* ---- Devices: names for client addresses */
+  const devKey = (i) => i.id || (i.dataset.devInput ? `row:${i.dataset.devInput}` : '');
+
+  function renderDevices() {
+    const el = $('#devices');
+    // Keep what someone is typing when the page refreshes itself.
+    const drafts = {};
+    el.querySelectorAll('input').forEach((i) => { if (i.value !== i.defaultValue) drafts[devKey(i)] = i.value; });
+    const act = document.activeElement && el.contains(document.activeElement) ? devKey(document.activeElement) : '';
+
+    const list = (state.data && state.data.devices) || [];
+    const canEdit = !!(state.data && state.data.capabilities && state.data.capabilities.rename);
+    const q = state.devQ.trim().toLowerCase();
+    const rows = list.filter((d) => !q || [d.ip, d.name || '', d.docker_ua || '', d.apt_ua || ''].some((x) => x.toLowerCase().includes(q)));
+    const named = list.filter((d) => d.name).length;
+    const lastSeen = (d) => Math.max(d.docker_last || 0, d.apt_last || 0);
+    const seenOn = (d) => [d.docker_last ? 'Docker' : '', d.apt_last ? 'apt' : ''].filter(Boolean);
+
+    const body = rows.map((d) => {
+      const last = lastSeen(d);
+      const software = [d.docker_ua, d.apt_ua].filter(Boolean).join(', ');
+      const src = d.source === 'ui' ? (d.file_name ? 'set here, overrides clients.conf' : 'set here')
+        : d.source === 'file' ? 'from clients.conf' : '';
+      const nameCell = canEdit
+        ? `<div class="dev-name"><input class="fld" type="text" maxlength="60" value="${esc(d.name || '')}" placeholder="Name this device"
+             aria-label="Name for ${esc(d.ip)}" data-dev-input="${esc(d.ip)}">
+             <button class="btn" type="button" data-dev-save="${esc(d.ip)}">Save</button>
+             ${d.source === 'ui' ? `<button class="btn" type="button" data-dev-clear="${esc(d.ip)}" title="${d.file_name ? 'Go back to the name in clients.conf' : 'Remove the name; the address is shown instead'}">Clear</button>` : ''}</div>
+           ${src ? `<span class="dev-src">${src}</span>` : ''}`
+        : `${d.name ? esc(d.name) : '<span class="muted">no name</span>'}${src ? `<span class="dev-src">${src}</span>` : ''}`;
+      return `<tr><td><code>${esc(d.ip)}</code></td><td>${nameCell}</td>
+        <td class="hide-sm">${software ? esc(software) : '<span class="muted">unknown</span>'}</td>
+        <td class="hide-sm">${seenOn(d).length ? chips(seenOn(d)) : '<span class="muted">not seen</span>'}</td>
+        <td class="num" ${last ? `title="${esc(absTime(last))}"` : ''}>${last ? ago(last) : '<span class="muted">never</span>'}</td></tr>`;
+    }).join('');
+
+    el.innerHTML = `
+      <h2>Devices</h2>
+      <p class="lede">Give the addresses of your machines a name. The name is shown instead of the address wherever the cache lists who requested something, on the Docker and apt tabs. An address without a name is shown as it is.
+        ${list.length ? `${plural(named, 'device')} named out of ${list.length.toLocaleString()}.` : ''}</p>
+      <div class="dev-bar">
+        <input class="fld grow" id="dev-q" type="search" placeholder="Filter by name, address or software" aria-label="Filter devices" autocomplete="off" value="${esc(state.devQ)}">
+        ${canEdit ? `<input class="fld" id="dev-add-ip" type="text" placeholder="IP address" aria-label="IP address of a device to add" size="16" autocomplete="off">
+          <input class="fld" id="dev-add-name" type="text" maxlength="60" placeholder="Name" aria-label="Name of the device to add" autocomplete="off">
+          <button class="btn" type="button" data-dev-add>Add device</button>` : ''}
+      </div>
+      ${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Address</th><th>Name</th><th class="hide-sm">Client software</th><th class="hide-sm">Seen on</th><th class="num">Last seen</th></tr></thead><tbody>${body}</tbody></table></div>`
+        : `<div class="empty"><h2>${list.length ? 'No matches' : 'No devices yet'}</h2>
+            <p>${list.length ? 'No device matches the filter.' : 'Devices appear here as soon as they use the cache.'}${canEdit ? ' You can also add an address by hand above.' : ''}</p></div>`}
+      ${canEdit ? '' : '<p class="note">Naming devices is switched off on this server (<code>UI_ALLOW_DELETE=false</code>). Names from <code>clients.conf</code> still apply.</p>'}`;
+
+    el.querySelectorAll('input').forEach((i) => {
+      const k = devKey(i);
+      if (k in drafts) i.value = drafts[k];
+      if (k && k === act) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { /* not a text field */ } }
+    });
+  }
+
+  async function saveDevice(ip, name) {
+    const headers = { 'Content-Type': 'application/json', 'X-Registry-Cache': '1' };
+    if (state.data.capabilities && state.data.capabilities.token) {
+      let token = '';
+      try { token = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { /* storage blocked */ }
+      if (!token) token = window.prompt('Admin token (UI_ADMIN_TOKEN)') || '';
+      if (!token) return;
+      headers.Authorization = `Bearer ${token}`;
+      try { sessionStorage.setItem(TOKEN_KEY, token); } catch (e) { /* storage blocked */ }
+    }
+    try {
+      const res = await fetch('/api/devices', { method: 'POST', headers, body: JSON.stringify({ ip, name }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `server answered ${res.status}`);
+      state.data = body.snapshot;
+      render();
+      toast(name ? `Saved the name for ${ip}` : `Cleared the name for ${ip}`);
+    } catch (e) {
+      toast(e.message || String(e));
+      if (/token/i.test(e.message || '')) { try { sessionStorage.removeItem(TOKEN_KEY); } catch (x) { /* ignore */ } }
+    }
+  }
+
+  function deviceClick(t) {
+    const el = $('#devices');
+    if (t.dataset.devAdd !== undefined) {
+      const ip = $('#dev-add-ip').value.trim();
+      const name = $('#dev-add-name').value.trim();
+      if (!ip || !name) { toast('Enter both an address and a name.'); return; }
+      saveDevice(ip, name);
+    } else if (t.dataset.devClear !== undefined) {
+      saveDevice(t.dataset.devClear, '');
+    } else {
+      const input = [...el.querySelectorAll('[data-dev-input]')].find((i) => i.dataset.devInput === t.dataset.devSave);
+      if (input) saveDevice(t.dataset.devSave, input.value.trim());
+    }
   }
 
   /* ---- why layers are missing */
@@ -1090,9 +1204,10 @@
   }
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-tab],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-action],[data-hosts],[data-apt-hosts],[data-gaps],[data-del-scope],[data-range]');
+    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-action],[data-hosts],[data-apt-hosts],[data-gaps],[data-del-scope],[data-range]');
     if (!t) return;
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
+    if (t.dataset.devSave !== undefined || t.dataset.devClear !== undefined || t.dataset.devAdd !== undefined) { deviceClick(t); return; }
     if (t.dataset.reg !== undefined) { state.reg = t.dataset.reg; render(); }
     else if (t.dataset.toggle !== undefined) {
       const k = t.dataset.toggle;
@@ -1141,12 +1256,22 @@
   $('#q').addEventListener('input', (e) => { state.q = e.target.value; renderTable(); });
   $('#refresh').addEventListener('click', () => load(true));
   $('#connect').addEventListener('click', openConnect);
+  $('#devices').addEventListener('input', (e) => {
+    if (e.target.id === 'dev-q') { state.devQ = e.target.value; renderDevices(); }
+  });
+  $('#devices').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    if (e.target.dataset.devInput) saveDevice(e.target.dataset.devInput, e.target.value.trim());
+    else if (e.target.id === 'dev-add-ip' || e.target.id === 'dev-add-name') deviceClick({ dataset: { devAdd: '' } });
+  });
   $('#tabs').addEventListener('keydown', (e) => {
-    const order = ['docker', 'apt'];
+    const order = tabOrder();
+    const at = Math.max(0, order.indexOf(state.tab));
     let next = null;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') next = order[(order.indexOf(state.tab) + 1) % order.length];
-    else if (e.key === 'Home') next = 'docker';
-    else if (e.key === 'End') next = 'apt';
+    if (e.key === 'ArrowRight') next = order[(at + 1) % order.length];
+    else if (e.key === 'ArrowLeft') next = order[(at + order.length - 1) % order.length];
+    else if (e.key === 'Home') next = order[0];
+    else if (e.key === 'End') next = order[order.length - 1];
     if (!next) return;
     e.preventDefault();
     setTab(next);

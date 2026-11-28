@@ -13,6 +13,7 @@ Standard library only.
 import bisect
 import hashlib
 import hmac
+import ipaddress
 import json
 import mimetypes
 import os
@@ -101,8 +102,8 @@ def apt_http_port():
     return port if 0 < port < 65536 else 80
 
 
-def load_client_names():
-    """clients.conf: `ip|friendly name` per line."""
+def load_client_file_names():
+    """clients.conf: `ip|friendly name` per line (read-only; mounted from the host)."""
     names = {}
     try:
         with open(CLIENTS_FILE, "r", encoding="utf-8") as fh:
@@ -115,6 +116,120 @@ def load_client_names():
     except OSError:
         pass
     return names
+
+
+def load_client_names():
+    """Every friendly name in use: clients.conf, overridden by names given on the Devices tab."""
+    names = load_client_file_names()
+    if DEVICES:
+        names.update(DEVICES.names())
+    return names
+
+
+class DeviceNames:
+    """Names given to client addresses on the Devices tab, kept in the state folder (clients.conf is read-only)."""
+
+    MAX = 1000
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self._names = {}
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict) and isinstance(loaded.get("names"), dict):
+                self._names = {str(k): str(v) for k, v in loaded["names"].items() if str(k) and str(v)}
+        except (OSError, ValueError):
+            pass
+
+    def names(self):
+        with self.lock:
+            return dict(self._names)
+
+    def set(self, ip, name):
+        """Name an address; an empty name removes the name."""
+        with self.lock:
+            if name:
+                if ip not in self._names and len(self._names) >= self.MAX:
+                    raise ValueError(f"At most {self.MAX} devices can be named.")
+                self._names[ip] = name
+            else:
+                self._names.pop(ip, None)
+            payload = json.dumps({"v": 1, "names": self._names}, indent=1, sort_keys=True)
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp, self.path)
+
+
+DEVICES = None
+
+
+def note_seen(state, ip, t):
+    """Remember when a client address last made a request."""
+    seen = state.setdefault("seen", {})
+    if t > seen.get(ip, 0):
+        seen[ip] = t
+    if len(seen) > 2000:
+        for old in sorted(seen, key=seen.get)[:200]:
+            del seen[old]
+
+
+def short_ua(ua):
+    """A short client description from a User-Agent: `docker 24.0.7`, `apt 2.6.1`, or its first word."""
+    ua = (ua or "").strip()
+    if not ua:
+        return ""
+    if ua.startswith("apt "):
+        return ua
+    docker = re.search(r"\bdocker/([\w.+~-]+)", ua)
+    if docker:
+        return "docker " + docker.group(1)
+    for key in ("containerd", "podman", "skopeo", "buildkit", "crane", "curl"):
+        hit = re.search(r"\b" + key + r"/([\w.+~-]+)", ua, re.I)
+        if hit:
+            return key + " " + hit.group(1)
+    return ua.split(" ")[0][:40]
+
+
+def run_devices(req):
+    """Name (or un-name) one client address. Names are plain text, kept as given."""
+    ip = str(req.get("ip") or "").strip()
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        raise ValueError("That is not an IP address.")
+    name = str(req.get("name") or "").strip()
+    if len(name) > 60:
+        raise ValueError("A name can be at most 60 characters.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in name):
+        raise ValueError("A name cannot contain control characters.")
+    DEVICES.set(ip, name)
+    return {"ip": ip, "name": name}
+
+
+def device_list():
+    """Every client address the cache knows: seen on Docker or apt requests, or named somewhere."""
+    file_names = load_client_file_names()
+    ui_names = DEVICES.names() if DEVICES else {}
+    seen_docker = TRACKER.seen() if TRACKER else {}
+    seen_apt = APT_STATS.seen() if APT_STATS else {}
+    docker_ua = TRACKER.client_software() if TRACKER else {}
+    apt_ua = APT_STATS.client_software() if APT_STATS else {}
+    rows = []
+    for ip in set(file_names) | set(ui_names) | set(seen_docker) | set(seen_apt):
+        rows.append({
+            "ip": ip,
+            "name": ui_names.get(ip) or file_names.get(ip),
+            "source": "ui" if ip in ui_names else "file" if ip in file_names else None,
+            "file_name": file_names.get(ip),
+            "docker_last": seen_docker.get(ip), "apt_last": seen_apt.get(ip),
+            "docker_ua": short_ua(docker_ua.get(ip)) or None, "apt_ua": short_ua(apt_ua.get(ip)) or None,
+        })
+    rows.sort(key=lambda r: (-(max(r["docker_last"] or 0, r["apt_last"] or 0)), r["ip"]))
+    return rows
 
 
 # --------------------------------------------------------------------------- tracking
@@ -147,6 +262,7 @@ class Tracker:
         except (OSError, ValueError):
             pass
         self.state.setdefault("stats", {"days": {}, "totals": {}})      # state files from before statistics existed
+        self.state.setdefault("seen", {})
 
     @property
     def enabled(self):
@@ -188,6 +304,14 @@ class Tracker:
                 except OSError:
                     pass
 
+    def seen(self):
+        with self.lock:
+            return dict(self.state["seen"])
+
+    def client_software(self):
+        with self.lock:
+            return dict(self.state["uas"])
+
     def _ingest(self, o):
         regid = self.host_to_id.get(o.get("h"))
         match = LOG_URI.match(o.get("u") or "")
@@ -204,6 +328,8 @@ class Tracker:
             uas[ip] = ua
             if len(uas) > 2000:
                 uas.pop(next(iter(uas)))
+        if ip:
+            note_seen(self.state, ip, t)
         if self.state["since"] is None or t < self.state["since"]:
             self.state["since"] = t
         is_digest = bool(DIGEST_RE.match(ref))
@@ -988,7 +1114,7 @@ class AptStats:
         self.lock = threading.Lock()
         self.dirty, self.last_save = False, 0.0
         self.state = {"v": 1, "since": time.time(), "offset": 0, "inode": 0, "days": {}, "totals": {},
-                      "files": {}, "uas": {}}
+                      "files": {}, "uas": {}, "seen": {}}
         try:
             with open(self.path, "r", encoding="utf-8") as fh:
                 loaded = json.load(fh)
@@ -998,6 +1124,7 @@ class AptStats:
             pass
         self.state.setdefault("files", {})
         self.state.setdefault("uas", {})
+        self.state.setdefault("seen", {})
 
     @property
     def enabled(self):
@@ -1034,9 +1161,22 @@ class AptStats:
                 except OSError:
                     pass
 
+    def seen(self):
+        with self.lock:
+            return dict(self.state["seen"])
+
+    def client_software(self):
+        with self.lock:
+            return dict(self.state["uas"])
+
     def _ingest(self, o):
         mid = self.host_to_id.get(o.get("h"))
-        if not mid or o.get("m") == "HEAD":
+        if not mid:
+            return
+        ip = str(o.get("ip") or "")
+        if ip:
+            note_seen(self.state, ip, float(o.get("t") or 0))
+        if o.get("m") == "HEAD":
             return
         status, nbytes, t = int(o.get("s") or 0), int(o.get("b") or 0), float(o["t"])
         self._who(o, mid, status, t)
@@ -1577,7 +1717,8 @@ def snapshot(wait_for=None):
              "tracking": {"enabled": bool(APT_STATS and APT_STATS.enabled),
                           "since": APT_STATS.state.get("since") if APT_STATS else None},
              "stats": APT_STATS.snapshot() if APT_STATS else None},
-        capabilities={"delete": ALLOW_DELETE, "token": bool(ADMIN_TOKEN)},
+        devices=device_list(),
+        capabilities={"delete": ALLOW_DELETE, "rename": ALLOW_DELETE, "token": bool(ADMIN_TOKEN)},
         tracking={"enabled": bool(TRACKER and TRACKER.enabled), "since": TRACKER.since if TRACKER else None},
         limit={"bytes": MAX_BYTES, "evict_to": int(MAX_BYTES * EVICT_TO), "last_cleanup": _last_cleanup},
         stats=TRACKER.stats_snapshot() if TRACKER else None,
@@ -1654,7 +1795,7 @@ class Handler(BaseHTTPRequestHandler):
     def _authorise_change(self):
         """Gate for anything that modifies the cache. Returns an error response or None."""
         if not ALLOW_DELETE:
-            return (403, "Deleting is switched off on this server (UI_ALLOW_DELETE=false).")
+            return (403, "Changes from the web UI are switched off on this server (UI_ALLOW_DELETE=false).")
         # A custom header cannot be sent cross-site without a CORS preflight, which this server never grants.
         if self.headers.get("X-Registry-Cache") != "1":
             return (403, "Missing X-Registry-Cache header.")
@@ -1672,7 +1813,7 @@ class Handler(BaseHTTPRequestHandler):
         route = urlparse(self.path).path
         if route == "/api/refresh":
             return self._json(snapshot(start_scan(force=True)))
-        if route != "/api/delete":
+        if route not in ("/api/delete", "/api/devices"):
             return self._json({"error": "not found"}, 404)
         refused = self._authorise_change()
         if refused:
@@ -1684,6 +1825,9 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("request body must be a JSON object")
+            if route == "/api/devices":
+                result = run_devices(req)
+                return self._json({"ok": True, "result": result, "snapshot": snapshot()})
             result = run_delete(req)
         except NotFound as exc:
             return self._json({"error": str(exc)}, 404)
@@ -1710,13 +1854,14 @@ def tracker_loop():
 
 
 def main():
-    global TRACKER, APT_STATS
+    global TRACKER, APT_STATS, DEVICES
     host_to_id = {r["upstream"]: r["id"] for r in parse_registries() if r["upstream"]}
     try:
         os.makedirs(STATE_DIR, exist_ok=True)
     except OSError:
         pass
     TRACKER = Tracker(STATE_DIR, ACCESS_LOG, host_to_id, blob_mtime=blob_mtime)
+    DEVICES = DeviceNames(os.path.join(STATE_DIR, "devices.json"))
     APT_STATS = AptStats(STATE_DIR, APT_LOG, {m["host"]: m["id"] for m in parse_apt_mirrors()})
     try:
         TRACKER.poll()          # catch up on the log first, so the first scan knows why things are missing
