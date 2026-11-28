@@ -274,6 +274,8 @@ If that proxy inspects TLS, put its root certificate (PEM) in `certs/upstream/` 
 
 ### udocker on Termux (Android)
 
+These steps also appear, with your registries and this server's address filled in, in the web UI under **Connect a client**.
+
 [udocker](https://github.com/indigo-dc/udocker) runs without root and has no system-wide DNS or certificate store to configure, so point its downloads at the cache through curl instead. Add these lines to `~/.curlrc`, replacing the address with your cache host's IP:
 
 ```

@@ -818,6 +818,18 @@
          <code>/etc/hosts</code> entries; clients must already trust whatever issued the certificate.</p>
          ${codeBlock(`${curl} ${location.origin}/setup.sh | sudo sh -s -- --no-trust`)}`;
 
+    // udocker on Termux (Android): no root, no system-wide DNS or certificate store, so curl is pointed at the cache instead.
+    const termux = hosts.length ? `
+      <h3>udocker on Termux (Android)</h3>
+      <p><a href="https://github.com/indigo-dc/udocker" target="_blank" rel="noopener">udocker</a> runs without root and has no system-wide DNS or
+      certificate store to configure, so point its downloads at the cache through curl instead. Add these lines to <code>~/.curlrc</code>${ip === '<server-ip>' ? ', replacing <code>&lt;server-ip&gt;</code> with this server\'s IP address' : ''}:</p>
+      ${codeBlock(`${hosts.map((x) => `resolve ${x}:443:${ip}`).join('\n')}\ninsecure`)}
+      <p><code>resolve</code> sends each registry's requests to the cache, and <code>insecure</code> tells curl to accept the cache's certificate without
+      verifying it. Then pull as usual:</p>
+      ${codeBlock('udocker pull alpine')}
+      <p class="note">There is one <code>resolve</code> line per registry; remove the ones you do not want cached. <code>insecure</code> applies to every
+      curl command run by that user, not only udocker, so remove the file (or these lines) when you no longer want it.</p>` : '';
+
     // apt mirrors (Debian, Ubuntu, ...): cached by nginx on port 80, so no certificate is needed for http:// sources.
     const apt = (d.apt && d.apt.mirrors) || [];
     const aptPort = (d.apt && d.apt.port) || 80;
@@ -866,6 +878,7 @@
       <h4>2. Trust the certificate</h4>${trust}
       <h4>3. Pull as usual</h4>
       ${codeBlock(examples || '# No registries are configured.')}
+      ${termux}
       ${aptHtml}`);
   }
 
