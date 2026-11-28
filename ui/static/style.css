@@ -142,6 +142,7 @@ button, input { font: inherit; color: inherit; }
 .seg:hover, .seg:focus-visible { filter: brightness(1.12); transform: translateY(-2px); }
 .seg.other { background: var(--line); color: var(--muted); cursor: default; }
 .seg.other:hover { filter: none; transform: none; }
+.strip.blank { border: 1px solid var(--line-strong); border-radius: 3px; }
 .strip-cap { margin: 10px 0 0; font-size: 13px; color: var(--muted); min-height: 20px; }
 .strip-cap b { color: var(--ink); font-weight: 600; }
 

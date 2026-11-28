@@ -328,13 +328,20 @@
       </div>` : ''}`;
   }
 
+  // Nothing cached: keep the bar's place so the page does not jump, drawn as an empty outline.
+  function renderEmptyStrip(el) {
+    const text = 'Nothing is cached here yet.';
+    el.innerHTML = `<div class="strip blank" role="img" aria-label="Nothing cached yet"></div>
+      <p class="strip-cap" id="cap" data-default="${text}">${text}</p>`;
+  }
+
   function renderStrip() {
     const el = $('#strip');
     const am = aptMirror();
     if (am) { renderAptStrip(el, am); return; }
     const rows = allRows().filter((r) => r.repo.size > 0).sort((a, b) => b.repo.size - a.repo.size);
     const total = rows.reduce((s, r) => s + r.repo.size, 0);
-    if (!total) { el.innerHTML = ''; return; }
+    if (!total) { renderEmptyStrip(el); return; }
     const top = rows.slice(0, MAX_SEGMENTS);
     const rest = rows.slice(MAX_SEGMENTS).reduce((s, r) => s + r.repo.size, 0);
     const seg = top.map((r) => {
@@ -359,7 +366,7 @@
     const top = sizeable.slice(0, MAX_SEGMENTS);
     const topBytes = top.reduce((t, p) => t + p.size, 0);
     const total = Math.max(m.disk_bytes, topBytes);
-    if (!total) { el.innerHTML = ''; return; }
+    if (!total) { renderEmptyStrip(el); return; }
     const rest = total - topBytes;
     const colorFor = (id) => colorOf(Math.max(0, aptMirrors().findIndex((x) => x.id === id)));
     const seg = top.map((p) => {
