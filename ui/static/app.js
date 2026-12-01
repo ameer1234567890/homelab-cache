@@ -90,6 +90,7 @@
 
   const svg = (d, size = 15) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const ICON_CHEVRON = svg('<path d="M9 6l6 6-6 6"/>', 14);
+  const ICON_LAYERS = svg('<path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="m3 12.5 9 5 9-5"/><path d="m3 17 9 5 9-5"/>');
   const ICON_COPY = svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>');
   const ICON_TRASH = svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>');
   const ICON_WARN = svg('<path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/>', 22);
@@ -621,7 +622,7 @@
         <td class="num hide-sm" title="${esc(t.built || '')}">${t.built ? builtAgo(t.built) : '<span class="muted">unknown</span>'}</td>
         <td class="num" title="${esc(absTime(t.updated))}">${ago(t.updated)}</td>
         <td class="num hide-md"><span class="digest" title="${esc(t.digest)}">${esc(shortDigest(t.digest))}</span></td>
-        <td class="act">${cmd ? `<button class="copy" type="button" data-copy="${esc(cmd)}" aria-label="Copy pull command for ${esc(repo.name)}:${esc(t.name)}" title="Copy pull command">${ICON_COPY}</button>` : ''}${deleteButton('tag', reg.id, repo.name, t.name, `Delete ${repo.name}:${t.name} from the cache`)}</td>
+        <td class="act"><button class="copy" type="button" data-layers="${esc(`${reg.id}|${repo.name}|${t.name}`)}" aria-label="Show the layers of ${esc(repo.name)}:${esc(t.name)}" title="Show layers">${ICON_LAYERS}</button>${cmd ? `<button class="copy" type="button" data-copy="${esc(cmd)}" aria-label="Copy pull command for ${esc(repo.name)}:${esc(t.name)}" title="Copy pull command">${ICON_COPY}</button>` : ''}${deleteButton('tag', reg.id, repo.name, t.name, `Delete ${repo.name}:${t.name} from the cache`)}</td>
       </tr>`;
     }).join('');
   }
@@ -1101,6 +1102,49 @@
   }
 
   /* ---- why layers are missing */
+  // The layers of one image: what its manifest lists, how big each is, and whether it is on disk.
+  async function openLayers(key) {
+    const [regId, repoName, tagName] = key.split('|');
+    let data;
+    try {
+      const q = new URLSearchParams({ registry: regId, repo: repoName, tag: tagName });
+      const res = await fetch(`/api/layers?${q}`);
+      data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `server answered ${res.status}`);
+    } catch (e) {
+      toast(`Could not load the layers: ${e.message || e}`);
+      return;
+    }
+    const reg = registries().find((r) => r.id === regId);
+    const blocks = data.platforms.map((p) => {
+      if (!p.manifest_cached) {
+        return `<h3>${esc(p.platform)}</h3><p class="note warn-note">This platform's manifest is not cached, so its layers are not known. ${esc(reasonText(p.reason))}</p>`;
+      }
+      const max = Math.max(...p.items.map((i) => i.size || 0), 1);
+      let n = 0;
+      const hasSteps = p.items.some((i) => i.step);
+      const rows = p.items.map((i) => {
+        const label = i.kind === 'config' ? 'config' : String(++n);
+        const status = i.disk != null ? '<span class="muted">on disk</span>'
+          : `<span class="warn-text">not cached</span><span class="sub">${esc(reasonText(i.reason))}</span>`;
+        return `<tr>
+          <td class="num">${label}</td>
+          <td><span class="digest" title="${esc(i.digest)}">${esc(shortDigest(i.digest))}</span></td>
+          ${hasSteps ? `<td class="step hide-sm" title="${esc(i.step || '')}">${i.step ? esc(i.step) : (i.kind === 'config' ? '<span class="muted">image config</span>' : '')}</td>` : ''}
+          <td class="num">${i.size != null ? `<span class="sizecell"><span class="bar"><i style="width:${((i.size || 0) / max) * 100}%"></i></span>${fmtBytes(i.size)}</span>` : 'unknown'}</td>
+          <td>${status}</td></tr>`;
+      }).join('');
+      const partial = p.cached_size < p.size ? `, ${fmtBytes(p.cached_size)} cached` : '';
+      return `<h3>${esc(p.platform)}</h3>
+        <p>${plural(p.layer_count, 'layer')}, ${fmtBytes(p.size)} in total${partial}.</p>
+        <div class="table-wrap"><table class="mini"><thead><tr><th class="num">#</th><th>Digest</th>${hasSteps ? '<th class="hide-sm">Built by</th>' : ''}<th class="num">Size</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }).join('') || '<p class="muted">This image has no platforms to list.</p>';
+    showDialog('#info', 'info-title', `Layers of ${esc(repoName)}:${esc(tagName)}`, `
+      <p>${reg ? esc(reg.name) + '. ' : ''}Layers are listed from the bottom of the image up. Sizes are the compressed sizes the registry stores,
+      so they add up to what is on disk. Layers shared with other images are stored once.</p>
+      ${blocks}`);
+  }
+
   function openGaps(key) {
     const [regId, repoName, tagName] = key.split('|');
     const { reg, tag } = findTag(regId, repoName, tagName);
@@ -1263,7 +1307,7 @@
   }
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-apt-seg],[data-action],[data-hosts],[data-apt-hosts],[data-gaps],[data-del-scope],[data-range]');
+    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-apt-seg],[data-action],[data-hosts],[data-apt-hosts],[data-layers],[data-gaps],[data-del-scope],[data-range]');
     if (!t) return;
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.dataset.devSave !== undefined || t.dataset.devClear !== undefined || t.dataset.devAdd !== undefined) { deviceClick(t); return; }
@@ -1287,6 +1331,7 @@
       renderStats();
     } else if (t.dataset.hosts) openHosts(t.dataset.hosts);
     else if (t.dataset.aptHosts) openAptHosts(t.dataset.aptHosts);
+    else if (t.dataset.layers) openLayers(t.dataset.layers);
     else if (t.dataset.gaps) openGaps(t.dataset.gaps);
     else if (t.dataset.delScope) {
       const sc = t.dataset.delScope;

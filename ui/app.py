@@ -909,6 +909,88 @@ def analyse_tag(store, ctx, digest):
     return info, blobs
 
 
+def _platform_of(store, manifest):
+    """os/architecture of a single-image manifest, taken from its config blob."""
+    cfg = manifest.get("config") or {}
+    cfg_json = store.read_json(cfg.get("digest")) if cfg.get("digest") else None
+    if not cfg_json:
+        return "unknown"
+    return "/".join(p for p in (cfg_json.get("os"), cfg_json.get("architecture"), cfg_json.get("variant")) if p) or "unknown"
+
+
+def _build_steps(store, manifest, layer_count):
+    """What built each layer (the `created_by` of the image history), in layer order, or None when it cannot be matched."""
+    cfg = manifest.get("config") or {}
+    cfg_json = store.read_json(cfg.get("digest")) if cfg.get("digest") else None
+    history = cfg_json.get("history") if cfg_json else None
+    if not isinstance(history, list):
+        return None
+    steps = [str((h or {}).get("created_by") or "") for h in history if isinstance(h, dict) and not h.get("empty_layer")]
+    if len(steps) != layer_count:
+        return None
+    clean = []
+    for step in steps:
+        step = re.sub(r"^/bin/sh -c (#\(nop\)\s*)?", "", step).strip()
+        clean.append(step[:300])
+    return clean
+
+
+def tag_layers(regid, repo, tag):
+    """Every layer of the image a tag points at, one list per platform: what the manifest says and what is on disk."""
+    store = _store_for(regid)
+    if not isinstance(tag, str) or not TAG_RE.match(tag):
+        raise ValueError("a valid tag is required")
+    store.repo_path(repo)                       # rejects names that are invalid or escape the registry folder
+    digest = next((d for t, d, _ in store.tags(repo) if t == tag), None)
+    if digest is None:
+        raise NotFound("That image is no longer in the cache.")
+    manifest = store.read_json(digest)
+    if manifest is None:
+        raise NotFound("The manifest of that image is not on disk.")
+    ctx = ScanContext(regid, TRACKER)
+    ctx.downloading = store.uploads_active(repo)
+
+    def describe(label, manifest_digest, image):
+        entries = image_entries(image)
+        layer_count = sum(1 for kind, _, _ in entries if kind == "layer")
+        steps = _build_steps(store, image, layer_count)
+        items, n = [], 0
+        for kind, d, entry in entries:
+            disk = store.size(d)
+            declared = entry.get("size") if isinstance(entry.get("size"), int) else None
+            item = {"kind": kind, "digest": d, "disk": disk, "size": disk if disk is not None else declared,
+                    "media": entry.get("mediaType") or None, "foreign": is_foreign(entry)}
+            if kind == "layer":
+                item["step"] = steps[n] if steps else None
+                n += 1
+            if disk is None:
+                item["reason"] = ctx.reason(d, entry)
+            items.append(item)
+        return {"platform": label, "manifest": manifest_digest, "manifest_cached": True, "items": items,
+                "layer_count": layer_count,
+                "size": sum(i["size"] or 0 for i in items), "cached_size": sum(i["disk"] or 0 for i in items)}
+
+    platforms = []
+    if manifest.get("mediaType") in INDEX_TYPES or "manifests" in manifest:
+        for child in manifest.get("manifests") or []:
+            if not isinstance(child, dict) or not child.get("digest"):
+                continue
+            label = platform_label(child)
+            if (child.get("annotations") or {}).get("vnd.docker.reference.type") == "attestation-manifest" \
+                    or label == "unknown/unknown":
+                continue
+            image = store.read_json(child["digest"])
+            if image is None:
+                platforms.append({"platform": label, "manifest": child["digest"], "manifest_cached": False,
+                                  "items": [], "layer_count": 0, "size": 0, "cached_size": 0,
+                                  "reason": ctx.reason(child["digest"])})
+            else:
+                platforms.append(describe(label, child["digest"], image))
+    else:
+        platforms.append(describe(_platform_of(store, manifest), digest, manifest))
+    return {"registry": regid, "repo": repo, "tag": tag, "digest": digest, "platforms": platforms}
+
+
 def scan_registry(reg, tracker, names):
     root = os.path.join(DATA_DIR, reg["id"], "docker", "registry", "v2")
     store = Store(root)
@@ -1767,6 +1849,15 @@ class Handler(BaseHTTPRequestHandler):
             # Block only for the very first scan; afterwards serve the last result at once
             # while a stale cache is rescanned in the background.
             return self._json(snapshot(thread if _state["data"] is None else None))
+        if route == "/api/layers":
+            query = parse_qs(urlparse(self.path).query)
+            get = lambda k: (query.get(k) or [""])[0]
+            try:
+                return self._json(tag_layers(get("registry"), get("repo"), get("tag")))
+            except NotFound as exc:
+                return self._json({"error": str(exc)}, 404)
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
         if route == "/api/apt/activity":
             query = parse_qs(urlparse(self.path).query)
             name = (query.get("file") or [""])[0]
