@@ -211,14 +211,6 @@
   }
 
   /* -------------------------------------------- why something is missing */
-  const REASON_SHORT = {
-    not_requested: 'never requested',
-    failed: 'upstream fetch failed',
-    evicted: 'expired or removed',
-    foreign: 'cannot be cached',
-    in_progress: 'downloading now',
-  };
-
   function statusText(code) {
     if (code === 429) return 'the upstream registry rate-limited the request (HTTP 429); logging in to it raises the limit';
     if (code === 401 || code === 403) return `the upstream registry refused access (HTTP ${code}); add credentials for this registry`;
@@ -256,20 +248,6 @@
   // A platform that no client has pulled is the normal state of a pull-through cache, so it is not shown.
   // Platforms missing for a real reason (a failed fetch, expiry) still are.
   const isIdle = (p) => !p.cached && (p.missing || []).every((m) => m.reason.code === 'not_requested');
-
-  function gapSummary(p) {
-    const miss = p.missing || [];
-    if (!p.cached) return reasonText(miss[0].reason);
-    const layers = miss.filter((m) => m.kind === 'layer').length;
-    const other = miss.length - layers;
-    const counts = {};
-    miss.forEach((m) => { counts[m.reason.code] = (counts[m.reason.code] || 0) + 1; });
-    const head = layers
-      ? `${layers} of ${plural(p.layers, 'layer')} not cached${other ? ' (and the image config)' : ''}`
-      : 'The image config is not cached';
-    const why = Object.entries(counts).map(([c, n]) => `${n} ${REASON_SHORT[c] || c}`).join(', ');
-    return `${head}: ${why}.`;
-  }
 
   /* ------------------------------------------------------------ renderers */
   function renderHero() {
@@ -569,19 +547,13 @@
   }
 
   function platformCell(row, t) {
-    const whole = [];
-    const gappy = [];
-    t.platforms.filter((p) => !isIdle(p)).forEach((p) => ((p.missing && p.missing.length) ? gappy : whole).push(p));
-    let html = '';
-    if (whole.length) html += `<span class="chips">${whole.map((p) => `<span class="chip">${esc(p.platform)}</span>`).join('')}</span>`;
-    gappy.forEach((p) => {
-      const cls = p.cached ? 'chip partial' : 'chip ghost';
-      html += `<span class="plat"><span class="${cls}">${esc(p.platform)}</span>
-        <span class="gap">${esc(gapSummary(p))}
-        <button class="linkbtn inline" type="button" data-gaps="${esc(`${row.reg.id}|${row.repo.name}|${t.name}`)}">Details</button></span></span>`;
-    });
-    if (!html) html = t.platforms.length ? '<span class="muted">none pulled yet</span>' : '<span class="chip ghost">manifest missing</span>';
-    return `<div class="plats">${html}</div>`;
+    const chips = t.platforms.filter((p) => !isIdle(p)).map((p) => {
+      const gappy = p.missing && p.missing.length;
+      const cls = !gappy ? 'chip' : p.cached ? 'chip partial' : 'chip ghost';
+      return `<span class="${cls}">${esc(p.platform)}</span>`;
+    }).join('');
+    if (chips) return `<div class="chips">${chips}</div>`;
+    return t.platforms.length ? '<span class="muted">none pulled yet</span>' : '<span class="chip ghost">manifest missing</span>';
   }
 
   // apt: who made the cache fetch this package from the mirror, and who used the cached copy afterwards.
@@ -1145,27 +1117,6 @@
       ${blocks}`);
   }
 
-  function openGaps(key) {
-    const [regId, repoName, tagName] = key.split('|');
-    const { reg, tag } = findTag(regId, repoName, tagName);
-    if (!tag) return;
-    const kind = { manifest: 'Platform manifest', config: 'Image config', layer: 'Layer' };
-    const blocks = tag.platforms.filter((p) => p.missing && p.missing.length && !isIdle(p)).map((p) => `
-      <h3>${esc(p.platform)}</h3>
-      <div class="table-wrap"><table class="mini"><thead><tr><th>Item</th><th>Digest</th><th class="num">Size</th><th>Why it is not cached</th></tr></thead><tbody>
-        ${p.missing.map((m) => `<tr>
-          <td>${kind[m.kind] || esc(m.kind)}</td>
-          <td><span class="digest" title="${esc(m.digest)}">${esc(shortDigest(m.digest))}</span></td>
-          <td class="num">${m.size != null ? fmtBytes(m.size) : 'unknown'}</td>
-          <td class="reason">${esc(reasonText(m.reason))}</td></tr>`).join('')}
-      </tbody></table></div>`).join('');
-
-    showDialog('#info', 'info-title', `Why some of ${esc(repoName)}:${esc(tagName)} is not cached`, `
-      <p>${esc(reg.name)}. A pull-through cache stores only what clients actually request, so a manifest can list more than is on disk.
-      The image still pulls normally: missing parts are fetched from the upstream registry when a client asks for them.</p>
-      ${blocks}`);
-  }
-
   /* ---- delete */
   function describeDelete(op) {
     if (op.scope === 'apt_all') {
@@ -1307,7 +1258,7 @@
   }
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-apt-seg],[data-action],[data-hosts],[data-apt-hosts],[data-layers],[data-gaps],[data-del-scope],[data-range]');
+    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-apt-seg],[data-action],[data-hosts],[data-apt-hosts],[data-layers],[data-del-scope],[data-range]');
     if (!t) return;
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.dataset.devSave !== undefined || t.dataset.devClear !== undefined || t.dataset.devAdd !== undefined) { deviceClick(t); return; }
@@ -1332,7 +1283,6 @@
     } else if (t.dataset.hosts) openHosts(t.dataset.hosts);
     else if (t.dataset.aptHosts) openAptHosts(t.dataset.aptHosts);
     else if (t.dataset.layers) openLayers(t.dataset.layers);
-    else if (t.dataset.gaps) openGaps(t.dataset.gaps);
     else if (t.dataset.delScope) {
       const sc = t.dataset.delScope;
       openConfirm(sc.startsWith('apt_')

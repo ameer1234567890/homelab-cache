@@ -416,7 +416,7 @@ Also check that the machine really installs through the cache: `apt-get install 
 - A list of registries with size and share of the cache, and a searchable, sortable table of images. Expand an image for its tags, platforms, sizes, build date, digest, and the `docker pull` command to copy.
 - **How well it works:** bandwidth saved, hit rate and a daily chart, for the whole cache or one registry ([details below](#cache-performance)).
 - **Who pulled it:** for every tag, which host requested it first and which hosts pulled it afterwards ([details below](#who-pulled-what)).
-- **Why something is missing:** when a platform or layer is not cached, the reason is shown next to it ([details below](#why-some-layers-are-not-cached)).
+- **Why a layer is missing:** the layers dialog marks every layer that is not cached and says why ([details below](#why-some-layers-are-not-cached)).
 - **Deleting:** remove one tag, a whole image, everything from one registry, the entire docker cache or the entire apt cache, each behind a warning dialog ([details below](#deleting-from-the-cache)).
 - **Look:** a flat, card-based design in a light and a dark theme (the sun/moon button in the header switches, and the choice is remembered). Text uses Inter when it is installed on the computer viewing the page and the system font otherwise; no web fonts are downloaded, so the page works fully offline.
 - **Layers of an image:** the stacked-layers button at the end of every image row (the tag rows under each image) opens a dialog with its layers, bottom of the image first. For each layer it shows the digest, what built it (the Dockerfile step, when the image's config records it), its compressed size with a bar, and whether it is on disk. The image config is listed first. A multi-platform image gets one list per platform, with a note for any layer or platform manifest that is not cached and why. Sizes are the compressed sizes the registry stores, so each list adds up to what the image uses on disk; layers shared with other images are stored once.
@@ -489,7 +489,7 @@ What counts: layer downloads (layers and image configs). Manifests are a few kil
 
 ### Why some layers are not cached
 
-A pull-through cache stores only what clients request, so a manifest can list more than is on disk. The image still pulls normally; missing parts are fetched from the upstream registry when someone asks. When a platform or layer is missing, the table says why and **Details** lists each missing item:
+A pull-through cache stores only what clients request, so a manifest can list more than is on disk. The image still pulls normally; missing parts are fetched from the upstream registry when someone asks. When a layer is missing, the layers dialog (the stacked-layers button on the image's row) marks it "not cached" and says why:
 
 | Reason shown                      | What it means                                                                                                                              |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
