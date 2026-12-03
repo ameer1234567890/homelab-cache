@@ -232,6 +232,62 @@ def device_list():
     return rows
 
 
+FAILURE_MEANING = {
+    "docker": {
+        401: "The upstream registry asked for credentials that the cache did not have, or rejected the ones it sent.",
+        403: "The upstream registry refused the request.",
+        404: "The layer no longer exists on the upstream registry.",
+        429: "The upstream registry is rate limiting the cache. Wait, or add credentials to raise the limit.",
+        500: "The upstream registry had an internal error.",
+        502: "The cache could not get a valid answer from the upstream registry.",
+        503: "The upstream registry was unavailable.",
+        504: "The upstream registry did not answer in time.",
+    },
+    "apt": {
+        500: "The mirror had an internal error.",
+        502: "The cache could not get a valid answer from the mirror.",
+        503: "The mirror was unavailable.",
+        504: "The mirror did not answer in time.",
+    },
+}
+
+
+def failure_meaning(status, scope):
+    """A plain-language reason for the HTTP status a failed request ended with."""
+    if status == 499:
+        return "The client closed the connection before the download finished."
+    known = FAILURE_MEANING.get(scope, {})
+    if status in known:
+        return known[status]
+    return "The server refused or could not find the request." if status < 500 else "The server failed to answer."
+
+
+def failure_report(scope, ident, since):
+    """The recent failed requests of one registry or mirror (or all with `*`), newest first, with a summary."""
+    if scope not in ("docker", "apt"):
+        raise ValueError("scope must be docker or apt")
+    if ident != "*" and not re.fullmatch(r"[a-z0-9-]{1,40}", ident or ""):
+        raise ValueError("a valid id is required")
+    source = TRACKER if scope == "docker" else APT_STATS
+    if source is None:
+        raise NotFound("Statistics are not available.")
+    names, software = load_client_names(), source.client_software()
+    rows = sorted((r for r in source.failures(ident) if r["t"] >= since), key=lambda r: r["t"], reverse=True)
+    items = [dict(r, name=names.get(r["ip"]), ua=short_ua(software.get(r["ip"])) or None,
+                  meaning=failure_meaning(r["status"], scope)) for r in rows]
+    by_status, by_client = {}, {}
+    for r in items:
+        by_status[r["status"]] = by_status.get(r["status"], 0) + 1
+        by_client[r["ip"]] = by_client.get(r["ip"], 0) + 1
+    return {
+        "scope": scope, "id": ident, "total": len(items), "items": items,
+        "by_status": [{"status": s, "count": n, "meaning": failure_meaning(s, scope)}
+                      for s, n in sorted(by_status.items(), key=lambda kv: -kv[1])],
+        "by_client": [{"ip": ip, "name": names.get(ip), "count": n}
+                      for ip, n in sorted(by_client.items(), key=lambda kv: -kv[1])[:8]],
+    }
+
+
 # --------------------------------------------------------------------------- tracking
 class Tracker:
     """Aggregates nginx's JSON access log: who requested which manifest, and which blob fetches failed."""
@@ -263,6 +319,7 @@ class Tracker:
             pass
         self.state.setdefault("stats", {"days": {}, "totals": {}})      # state files from before statistics existed
         self.state.setdefault("seen", {})
+        self.state.setdefault("failures", {})
 
     @property
     def enabled(self):
@@ -348,6 +405,7 @@ class Tracker:
             elif status >= 400:
                 self._count_failure(regid, t)
                 self._fail(regid, ref, status, t, ip)
+                self._record_failure(regid, [round(t, 1), ip, status, repo, ref, round(float(o.get("rt") or 0), 1)])
 
     def _event(self, regid, repo, ref, t, ip):
         evs = self.state["refs"].setdefault(regid, {}).setdefault(repo, {}).setdefault(ref, [])
@@ -410,6 +468,22 @@ class Tracker:
 
     def _count_failure(self, regid, t):
         self._add_stat(regid, t, [(4, 1)])
+
+    MAX_FAILURES = 300          # per registry: the most recent failed layer downloads, for the details dialog
+
+    def _record_failure(self, regid, row):
+        rows = self.state["failures"].setdefault(regid, [])
+        rows.append(row)
+        if len(rows) > self.MAX_FAILURES:
+            del rows[:len(rows) - self.MAX_FAILURES]
+
+    def failures(self, ident):
+        """[time, client, status, repository, layer digest, seconds taken] for one registry, or for all with `*`."""
+        with self.lock:
+            fails = self.state["failures"]
+            ids = list(fails) if ident == "*" else [ident]
+            return [dict(zip(("t", "ip", "status", "repo", "digest", "took"), row), source=i)
+                    for i in ids for row in fails.get(i, [])]
 
     def stats_snapshot(self):
         with self.lock:
@@ -1189,6 +1263,15 @@ class AptStats:
 
     HIT = ("HIT", "STALE", "UPDATING", "REVALIDATED")
     KEEP_DAYS = 90
+    MAX_FAILURES = 300          # per mirror: the most recent failed requests, for the details dialog
+
+    def failures(self, ident):
+        """[time, client, status, path, cache status, method] for one mirror, or for all with `*`."""
+        with self.lock:
+            fails = self.state["failures"]
+            ids = list(fails) if ident == "*" else [ident]
+            return [dict(zip(("t", "ip", "status", "uri", "cache", "method"), row), source=i)
+                    for i in ids for row in fails.get(i, [])]
 
     def __init__(self, state_dir, log_path, host_to_id):
         self.log_path, self.host_to_id = log_path, host_to_id
@@ -1196,7 +1279,7 @@ class AptStats:
         self.lock = threading.Lock()
         self.dirty, self.last_save = False, 0.0
         self.state = {"v": 1, "since": time.time(), "offset": 0, "inode": 0, "days": {}, "totals": {},
-                      "files": {}, "uas": {}, "seen": {}}
+                      "files": {}, "uas": {}, "seen": {}, "failures": {}}
         try:
             with open(self.path, "r", encoding="utf-8") as fh:
                 loaded = json.load(fh)
@@ -1207,6 +1290,7 @@ class AptStats:
         self.state.setdefault("files", {})
         self.state.setdefault("uas", {})
         self.state.setdefault("seen", {})
+        self.state.setdefault("failures", {})
 
     @property
     def enabled(self):
@@ -1264,6 +1348,10 @@ class AptStats:
         self._who(o, mid, status, t)
         if status >= 500:
             delta = (0, 0, 0, 0, 1)
+            rows = self.state["failures"].setdefault(mid, [])
+            rows.append([round(t, 1), ip, status, str(o.get("u") or "")[:300], str(o.get("c") or ""), str(o.get("m") or "")])
+            if len(rows) > self.MAX_FAILURES:
+                del rows[:len(rows) - self.MAX_FAILURES]
         elif status in (200, 206, 304):
             delta = (1, 0, nbytes, 0, 0) if o.get("c") in self.HIT else (0, 1, 0, nbytes, 0)
         else:
@@ -1849,6 +1937,16 @@ class Handler(BaseHTTPRequestHandler):
             # Block only for the very first scan; afterwards serve the last result at once
             # while a stale cache is rescanned in the background.
             return self._json(snapshot(thread if _state["data"] is None else None))
+        if route == "/api/failures":
+            query = parse_qs(urlparse(self.path).query)
+            get = lambda k: (query.get(k) or [""])[0]
+            try:
+                since = float(get("since") or 0)
+                return self._json(failure_report(get("scope"), get("id"), since))
+            except NotFound as exc:
+                return self._json({"error": str(exc)}, 404)
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
         if route == "/api/layers":
             query = parse_qs(urlparse(self.path).query)
             get = lambda k: (query.get(k) or [""])[0]

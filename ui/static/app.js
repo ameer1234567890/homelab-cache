@@ -454,7 +454,7 @@
       emptyHint: 'Pull an image through the cache and the savings appear here.',
       saved: 'of bandwidth saved: layers served from the cache that clients would otherwise have downloaded from the upstream registry again.',
       upstream: 'upstream', Upstream: 'upstream',
-      fail: 'for example rate limits; see the image details',
+      fail: 'for example rate limits',
       note: 'A layer counts as a hit when it was already in the cache when the client asked for it. The registry does not report this, so it is worked out from the request log and file times and is a close estimate that leans towards counting misses.',
     };
     el.hidden = false;
@@ -494,8 +494,8 @@
           <dl class="kv">
             <div><dt>Hit rate</dt><dd>${byData}% of data</dd><dd class="sub">${byCount}% of ${L.noun}s (${hitN.toLocaleString()} of ${requests.toLocaleString()})</dd></div>
             <div><dt>Served from the cache</dt><dd>${fmtBytes(hitB)}</dd></div>
-            <div><dt>Fetched from ${L.Upstream}</dt><dd>${fmtBytes(missB)}</dd><dd class="sub">${plural(missN, L.noun)} that were not cached yet</dd></div>
-            <div${failN ? ' class="bad"' : ''}><dt>Failed requests</dt><dd>${failN.toLocaleString()}</dd><dd class="sub">${failN ? L.fail : 'none in this period'}</dd></div>
+            <div><dt>Fetched from ${L.Upstream}</dt><dd>${fmtBytes(missB)}</dd><dd class="sub">${plural(missN, L.noun)} that ${missN === 1 ? 'was' : 'were'} not cached yet</dd></div>
+            <div${failN ? ' class="bad"' : ''}><dt>Failed requests</dt><dd>${failN.toLocaleString()}</dd><dd class="sub">${failN ? `${L.fail}<br><button class="linkbtn" type="button" data-failures="1">View details</button>` : 'none in this period'}</dd></div>
           </dl>
         </div>
         <div class="stats-chart">
@@ -1074,6 +1074,55 @@
   }
 
   /* ---- why layers are missing */
+  // Failed requests: what the cache could not fetch, who asked, and why it most likely failed.
+  async function openFailures() {
+    const apt = state.tab === 'apt' && aptMirror();
+    const am = apt ? aptMirror() : null;
+    const ident = apt ? (am.all ? '*' : am.id) : (state.reg === 'all' ? '*' : state.reg);
+    const scopeName = apt ? am.name : (state.reg === 'all' ? 'all registries' : ((registries().find((r) => r.id === state.reg) || {}).name || state.reg));
+    const src = statsSource();
+    const win = statsData(src);
+    const since = state.range === 'all' || !win ? 0 : Date.parse(`${win.dates[0]}T00:00:00Z`) / 1000;
+    const period = state.range === 'all' ? 'since counting started' : `in the last ${RANGES[state.range].days} days`;
+    let data;
+    try {
+      const q = new URLSearchParams({ scope: apt ? 'apt' : 'docker', id: ident, since: String(since) });
+      const res = await fetch(`/api/failures?${q}`);
+      data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `server answered ${res.status}`);
+    } catch (e) {
+      toast(`Could not load the failed requests: ${e.message || e}`);
+      return;
+    }
+    const counted = win ? win.window[4] : data.total;
+    const sourceName = (id) => {
+      const hit = apt ? aptMirrors().find((m) => m.id === id) : registries().find((r) => r.id === id);
+      return hit ? hit.name : id;
+    };
+    const statusBlock = data.by_status.length ? `<h3>What went wrong</h3><ul class="why">${data.by_status.map((s) =>
+      `<li><span class="code">${s.status}</span> <b>${plural(s.count, 'request')}</b>: ${esc(s.meaning)}</li>`).join('')}</ul>` : '';
+    const clientBlock = data.by_client.length ? `<h3>Who was affected</h3><ul class="why">${data.by_client.map((c) =>
+      `<li><b>${esc(hostLabel(c))}</b>${c.name ? ` <span class="muted">${esc(c.ip)}</span>` : ''}: ${plural(c.count, 'request')}</li>`).join('')}</ul>` : '';
+    const rows = data.items.map((f) => {
+      const what = apt
+        ? `<span class="path" title="${esc(f.uri)}">${esc(f.uri)}</span>${f.cache && f.cache !== '-' ? `<span class="sub">cache: ${esc(f.cache)}</span>` : ''}`
+        : `<b>${esc(f.repo)}</b><span class="sub" title="${esc(f.digest)}">layer ${esc(shortDigest(f.digest))}${f.took >= 1 ? `, gave up after ${f.took} s` : ''}</span>`;
+      return `<tr>
+        <td title="${esc(absTime(f.t))}">${ago(f.t)}</td>
+        <td>${esc(hostLabel(f))}${f.ua ? `<span class="sub">${esc(f.ua)}</span>` : ''}</td>
+        <td>${what}${ident === '*' ? `<span class="sub">${esc(sourceName(f.source))}</span>` : ''}</td>
+        <td class="num"><span class="code" title="${esc(f.meaning)}">${f.status}</span></td></tr>`;
+    }).join('');
+    const missing = counted > data.items.length
+      ? `<p class="note warn-note">${data.items.length ? `Showing the ${plural(data.items.length, 'most recent request')} of ${counted.toLocaleString()}. The cache keeps the latest ${apt ? 'failures per mirror' : 'failures per registry'} (up to 300).`
+        : `The details of ${plural(counted, 'failed request')} were not kept: they happened before the cache started recording them. New failures are listed here.`}</p>` : '';
+    showDialog('#info', 'info-title', `Failed requests: ${esc(scopeName)}`, `
+      <p>${plural(counted, 'request')} failed ${esc(period)}. ${apt ? 'A request counts as failed when the mirror answers with a server error (5xx).'
+        : 'A layer download counts as failed when the upstream registry answers with an error (4xx or 5xx) or the client gives up.'}</p>
+      ${missing}${statusBlock}${clientBlock}
+      ${rows ? `<h3>Requests</h3><div class="table-wrap"><table class="mini"><thead><tr><th>When</th><th>Client</th><th>${apt ? 'Path' : 'Image layer'}</th><th class="num">Status</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}`);
+  }
+
   // The layers of one image: what its manifest lists, how big each is, and whether it is on disk.
   async function openLayers(key) {
     const [regId, repoName, tagName] = key.split('|');
@@ -1258,7 +1307,7 @@
   }
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-apt-seg],[data-action],[data-hosts],[data-apt-hosts],[data-layers],[data-del-scope],[data-range]');
+    const t = e.target.closest('[data-tab],[data-dev-save],[data-dev-clear],[data-dev-add],[data-reg],[data-toggle],[data-sort],[data-copy],[data-seg],[data-apt-seg],[data-action],[data-hosts],[data-apt-hosts],[data-layers],[data-failures],[data-del-scope],[data-range]');
     if (!t) return;
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.dataset.devSave !== undefined || t.dataset.devClear !== undefined || t.dataset.devAdd !== undefined) { deviceClick(t); return; }
@@ -1283,6 +1332,7 @@
     } else if (t.dataset.hosts) openHosts(t.dataset.hosts);
     else if (t.dataset.aptHosts) openAptHosts(t.dataset.aptHosts);
     else if (t.dataset.layers) openLayers(t.dataset.layers);
+    else if (t.dataset.failures) openFailures();
     else if (t.dataset.delScope) {
       const sc = t.dataset.delScope;
       openConfirm(sc.startsWith('apt_')

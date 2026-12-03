@@ -476,7 +476,8 @@ The **Cache performance** panel shows what the cache is worth, for the last 7 da
 
 - **Bandwidth saved** is the data served from the cache that clients would otherwise have downloaded from the upstream registry again.
 - **Hit rate** is shown by data and by number of layers. **Served from the cache** and **Fetched from upstream** are the two halves of the data. The daily chart stacks them.
-- **Failed requests** counts layer downloads that failed, such as upstream rate limits. The image's own details say which layer and why. The tile is always shown, with a count of 0 when nothing failed, and turns amber when something did.
+- **Failed requests** counts layer downloads that failed, such as upstream rate limits. **View details** on the tile opens a dialog with what went wrong (each status code with a plain-language reason, for example 429 for a rate limit), which clients were affected, and the individual requests: when, who, which image layer, and the status. The apt tab does the same for requests a mirror answered with a server error (5xx), listing the path asked for. The tile is always shown, with a count of 0 when nothing failed, and turns amber when something did.
+- **How much is kept:** the details of the latest 300 failures per registry or mirror, in the same state files as the statistics. Older ones still count in the totals but have no details, and so do failures counted before this feature existed. The dialog says so when the totals and the list do not match. It lists only the period selected above the chart (7 days, 30 days or all time).
 
 What counts: layer downloads (layers and image configs). Manifests are a few kilobytes and are checked against upstream on every tag pull anyway, so they are left out.
 
