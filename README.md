@@ -313,6 +313,7 @@ Unlike registry traffic, apt files are cached by nginx itself, in `data/.apt-cac
 debian|Debian|https://deb.debian.org
 debian-security|Debian security|https://security.debian.org
 debian-ftp|Debian (ftp.debian.org)|https://ftp.debian.org
+tuna|Tsinghua TUNA|https://mirrors.tuna.tsinghua.edu.cn
 ubuntu|Ubuntu|https://archive.ubuntu.com
 ubuntu-security|Ubuntu security|https://security.ubuntu.com
 ubuntu-ports|Ubuntu ports (arm and others)|https://ports.ubuntu.com
@@ -342,7 +343,7 @@ address=/security.debian.org/192.168.1.50
 
 # or /etc/hosts
 192.168.1.50  deb.debian.org security.debian.org ftp.debian.org archive.ubuntu.com security.ubuntu.com ports.ubuntu.com
-192.168.1.50  download.docker.com pkgs.tailscale.com archive.raspberrypi.com github.armbian.com netcup-02.armbian.com
+192.168.1.50  download.docker.com pkgs.tailscale.com archive.raspberrypi.com github.armbian.com netcup-02.armbian.com mirrors.tuna.tsinghua.edu.cn
 ```
 
 The web UI's **Connect a client** button shows these same instructions for your actual mirror names, address and port, with copy buttons. Nothing else changes: apt keeps using `http://` on port 80, which needs no certificate. Then:
