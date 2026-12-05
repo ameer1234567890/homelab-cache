@@ -1100,7 +1100,7 @@
       return hit ? hit.name : id;
     };
     const statusBlock = data.by_status.length ? `<h3>What went wrong</h3><ul class="why">${data.by_status.map((s) =>
-      `<li><span class="code">${s.status}</span> <b>${plural(s.count, 'request')}</b>: ${esc(s.meaning)}</li>`).join('')}</ul>` : '';
+      `<li><span class="status-pill">${s.status}</span> <b>${plural(s.count, 'request')}</b>: ${esc(s.meaning)}</li>`).join('')}</ul>` : '';
     const clientBlock = data.by_client.length ? `<h3>Who was affected</h3><ul class="why">${data.by_client.map((c) =>
       `<li><b>${esc(hostLabel(c))}</b>${c.name ? ` <span class="muted">${esc(c.ip)}</span>` : ''}: ${plural(c.count, 'request')}</li>`).join('')}</ul>` : '';
     const rows = data.items.map((f) => {
@@ -1111,7 +1111,7 @@
         <td title="${esc(absTime(f.t))}">${ago(f.t)}</td>
         <td>${esc(hostLabel(f))}${f.ua ? `<span class="sub">${esc(f.ua)}</span>` : ''}</td>
         <td>${what}${ident === '*' ? `<span class="sub">${esc(sourceName(f.source))}</span>` : ''}</td>
-        <td class="num"><span class="code" title="${esc(f.meaning)}">${f.status}</span></td></tr>`;
+        <td class="num"><span class="status-pill" title="${esc(f.meaning)}">${f.status}</span></td></tr>`;
     }).join('');
     const missing = counted > data.items.length
       ? `<p class="note warn-note">${data.items.length ? `Showing the ${plural(data.items.length, 'most recent request')} of ${counted.toLocaleString()}. The cache keeps the latest ${apt ? 'failures per mirror' : 'failures per registry'} (up to 300).`
