@@ -697,15 +697,18 @@
   }
 
   function renderFoot() {
-    const el = $('#foot');
-    if (!state.data || !state.data.scanned_at) { el.textContent = ''; return; }
+    const ver = state.data && state.data.version ? `<span class="ver">Version ${esc(state.data.version)}</span>` : '';
+    $('#foot').innerHTML = footNote() + ver;
+  }
+
+  function footNote() {
+    if (!state.data || !state.data.scanned_at) return '';
     const d = state.data;
     if (state.tab === 'devices') {
-      el.innerHTML = 'Names set here are saved in the state folder (<code>devices.json</code>). Names from <code>clients.conf</code> are read-only defaults; a name set here wins. '
+      return 'Names set here are saved in the state folder (<code>devices.json</code>). Names from <code>clients.conf</code> are read-only defaults; a name set here wins. '
         + (d.ca_available ? '<a href="/ca.crt">Download the root certificate</a>.' : '');
-      return;
     }
-    el.innerHTML = `Scanned ${ago(d.scanned_at)} in ${d.scan_seconds} s${d.scanning ? ' (rescanning now)' : ''}. `
+    return `Scanned ${ago(d.scanned_at)} in ${d.scan_seconds} s${d.scanning ? ' (rescanning now)' : ''}. `
       + (aptMirror()
         ? 'Sizes are the bytes stored on disk. Cached is when the cache stored the file. Package files are kept for a long time and checked with the mirror again when they expire; unused files are removed after 90 days. '
         : 'Sizes are the compressed bytes stored on disk; layers shared between images are counted once per image and once on disk. '
@@ -1116,11 +1119,63 @@
     const missing = counted > data.items.length
       ? `<p class="note warn-note">${data.items.length ? `Showing the ${plural(data.items.length, 'most recent request')} of ${counted.toLocaleString()}. The cache keeps the latest ${apt ? 'failures per mirror' : 'failures per registry'} (up to 300).`
         : `The details of ${plural(counted, 'failed request')} were not kept: they happened before the cache started recording them. New failures are listed here.`}</p>` : '';
-    showDialog('#info', 'info-title', `Failed requests: ${esc(scopeName)}`, `
+    const needsToken = !!(state.data.capabilities && state.data.capabilities.token);
+    let savedToken = '';
+    try { savedToken = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { /* storage blocked */ }
+    const clearBlock = canDelete() && (counted > 0 || data.items.length) ? `
+      <div class="clear-errors">
+        <button class="btn danger-outline" type="button" id="clear-open">Clear errors…</button>
+        <div id="clear-form" hidden>
+          <div class="warnbox">This forgets <b>every recorded failed request</b> for <b>${esc(scopeName)}</b>, whatever the period selected, and resets its failed-request count to 0. Cached files are not touched.</div>
+          ${needsToken ? `<label class="field">Admin token<input type="password" id="clear-token" autocomplete="off" value="${esc(savedToken)}"></label>` : ''}
+          <p class="error" id="clear-error" role="alert" hidden></p>
+          <div class="dlg-actions">
+            <button class="btn" type="button" id="clear-cancel">Cancel</button>
+            <button class="btn danger" type="button" id="clear-go">Clear errors</button>
+          </div>
+        </div>
+      </div>` : '';
+    const dlg = showDialog('#info', 'info-title', `Failed requests: ${esc(scopeName)}`, `
       <p>${plural(counted, 'request')} failed ${esc(period)}. ${apt ? 'A request counts as failed when the mirror answers with a server error (5xx).'
         : 'A layer download counts as failed when the upstream registry answers with an error (4xx or 5xx) or the client gives up.'}</p>
       ${missing}${statusBlock}${clientBlock}
-      ${rows ? `<h3>Requests</h3><div class="table-wrap"><table class="mini"><thead><tr><th>When</th><th>Client</th><th>${apt ? 'Path' : 'Image layer'}</th><th class="num">Status</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}`);
+      ${rows ? `<h3>Requests</h3><div class="table-wrap"><table class="mini"><thead><tr><th>When</th><th>Client</th><th>${apt ? 'Path' : 'Image layer'}</th><th class="num">Status</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+      ${clearBlock}`);
+    if (clearBlock) {
+      const open = $('#clear-open', dlg), form = $('#clear-form', dlg);
+      open.addEventListener('click', () => { open.hidden = true; form.hidden = false; const tk = $('#clear-token', dlg); if (tk) tk.focus(); });
+      $('#clear-cancel', dlg).addEventListener('click', () => { form.hidden = true; open.hidden = false; $('#clear-error', dlg).hidden = true; });
+      $('#clear-go', dlg).addEventListener('click', () => submitClearFailures({ scope: apt ? 'apt' : 'docker', id: ident }, dlg, scopeName));
+    }
+  }
+
+  // Forget the recorded failed requests of one registry or mirror. Guarded like a delete: the admin token is required when one is set.
+  async function submitClearFailures(op, dlg, scopeName) {
+    const err = $('#clear-error', dlg), go = $('#clear-go', dlg);
+    err.hidden = true;
+    go.disabled = true;
+    go.textContent = 'Clearing…';
+    const headers = { 'Content-Type': 'application/json', 'X-Registry-Cache': '1' };
+    const tokenInput = $('#clear-token', dlg);
+    if (tokenInput) {
+      headers.Authorization = `Bearer ${tokenInput.value}`;
+      try { sessionStorage.setItem(TOKEN_KEY, tokenInput.value); } catch (e) { /* storage blocked */ }
+    }
+    try {
+      const res = await fetch('/api/failures/clear', { method: 'POST', headers, body: JSON.stringify(op) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `server answered ${res.status}`);
+      state.data = body.snapshot;
+      dlg.close();
+      render();
+      toast(`Cleared the errors for ${scopeName}`);
+    } catch (e) {
+      err.textContent = e.message || String(e);
+      err.hidden = false;
+      go.disabled = false;
+      go.textContent = 'Clear errors';
+      if (/token/i.test(err.textContent)) { try { sessionStorage.removeItem(TOKEN_KEY); } catch (x) { /* ignore */ } }
+    }
   }
 
   // The layers of one image: what its manifest lists, how big each is, and whether it is on disk.

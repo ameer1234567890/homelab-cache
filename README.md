@@ -476,7 +476,7 @@ The **Cache performance** panel shows what the cache is worth, for the last 7 da
 
 - **Bandwidth saved** is the data served from the cache that clients would otherwise have downloaded from the upstream registry again.
 - **Hit rate** is shown by data and by number of layers. **Served from the cache** and **Fetched from upstream** are the two halves of the data. The daily chart stacks them.
-- **Failed requests** counts layer downloads that failed, such as upstream rate limits. **View details** on the tile opens a dialog with what went wrong (each status code with a plain-language reason, for example 429 for a rate limit), which clients were affected, and the individual requests: when, who, which image layer, and the status. The apt tab does the same for requests a mirror answered with a server error (5xx), listing the path asked for. The tile is always shown, with a count of 0 when nothing failed, and turns amber when something did.
+- **Failed requests** counts layer downloads that failed, such as upstream rate limits. **View details** on the tile opens a dialog with what went wrong (each status code with a plain-language reason, for example 429 for a rate limit), which clients were affected, and the individual requests: when, who, which image layer, and the status. The apt tab does the same for requests a mirror answered with a server error (5xx), listing the path asked for. The tile is always shown, with a count of 0 when nothing failed, and turns amber when something did. **Clear errors** at the foot of that dialog forgets the recorded failures for the registry or mirror being shown (details and count, for all periods) so old problems stop showing; cached files are untouched. It needs the same permission as deleting: it is hidden when `UI_ALLOW_DELETE=false`, and with `UI_ADMIN_TOKEN` set it asks for the token.
 - **How much is kept:** the details of the latest 300 failures per registry or mirror, in the same state files as the statistics. Older ones still count in the totals but have no details, and so do failures counted before this feature existed. The dialog says so when the totals and the list do not match. It lists only the period selected above the chart (7 days, 30 days or all time).
 
 What counts: layer downloads (layers and image configs). Manifests are a few kilobytes and are checked against upstream on every tag pull anyway, so they are left out.
@@ -578,7 +578,7 @@ Set in `.env` (see `.env.example`).
 | `CACHE_MAX_SIZE`               | _(empty)_          | Upper size limit, e.g. `50GB`; least recently pulled images go first     |
 | `LOG_LEVEL`                    | `error`            | Log level of the registries (see below)                                  |
 | `UI_ALLOW_DELETE`              | `true`             | `false` switches deleting, and naming devices, in the UI off completely  |
-| `UI_ADMIN_TOKEN`               | _(empty)_          | If set, required to delete from the UI                                   |
+| `UI_ADMIN_TOKEN`               | _(empty)_          | If set, required to delete, rename devices or clear errors from the UI   |
 | `TLS_SANS`                     | _(empty)_          | Extra names/IPs, only for a generated certificate                        |
 | `HUB_USERNAME`, `HUB_PASSWORD` | _(empty)_          | Docker Hub login, to avoid the anonymous pull limit                      |
 

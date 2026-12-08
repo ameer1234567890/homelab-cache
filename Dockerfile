@@ -21,6 +21,10 @@ COPY ui/ /app/
 COPY client/setup.sh /app/client-setup.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/tls.sh
 
+# Shown in the web UI footer. Set by the build (the git tag); "dev" for a plain local build.
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
+
 EXPOSE 80 443 8080
 VOLUME ["/data", "/certs"]
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s \

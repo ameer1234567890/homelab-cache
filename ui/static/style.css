@@ -238,6 +238,7 @@ tr.detail > td { padding: 0; background: var(--surface-2); border-bottom: 1px so
 
 .foot { padding-top: 24px; color: var(--muted); font-size: 13px; }
 .foot a { color: var(--accent); }
+.foot .ver { display: block; margin-top: 6px; }
 
 /* ---------------------------------------------------------------- dialog */
 dialog { width: min(720px, calc(100% - 32px)); max-height: calc(100% - 48px); padding: 0; overflow: auto;
@@ -395,3 +396,8 @@ th.act, td.act { width: 1%; white-space: nowrap; text-align: right; padding-left
 .rail-label { margin: 14px 0 4px; padding: 0 2px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 @media (max-width: 880px) { .rail-label { display: none; } }
 .twirl.static { cursor: default; }
+
+/* clear-errors control at the foot of the failed-requests dialog */
+.clear-errors { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.clear-errors .btn.danger-outline { margin-left: 0; }
+.clear-errors .warnbox { margin-bottom: 4px; }

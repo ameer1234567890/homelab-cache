@@ -37,6 +37,7 @@ SCAN_TTL = int(os.environ.get("SCAN_TTL", "30"))
 PORT = int(os.environ.get("PORT", "8080"))
 ALLOW_DELETE = os.environ.get("UI_ALLOW_DELETE", "true").strip().lower() not in ("0", "false", "no", "off")
 ADMIN_TOKEN = os.environ.get("UI_ADMIN_TOKEN", "")
+APP_VERSION = os.environ.get("APP_VERSION", "").strip() or "dev"
 LOG_MAX_BYTES = int(os.environ.get("ACCESS_LOG_MAX_MB", "20")) * 1024 * 1024
 
 MAX_JSON_BYTES = 4 * 1024 * 1024
@@ -288,6 +289,19 @@ def failure_report(scope, ident, since):
     }
 
 
+def run_clear_failures(req):
+    """Validate a clear-errors request and carry it out. Only the recorded failures go: no cached file is touched."""
+    scope, ident = req.get("scope"), req.get("id")
+    if scope not in ("docker", "apt"):
+        raise ValueError("scope must be docker or apt")
+    if ident != "*" and not re.fullmatch(r"[a-z0-9-]{1,40}", ident if isinstance(ident, str) else ""):
+        raise ValueError("a valid id is required")
+    source = TRACKER if scope == "docker" else APT_STATS
+    if source is None:
+        raise NotFound("Statistics are not available.")
+    return {"cleared": source.clear_failures(ident)}
+
+
 # --------------------------------------------------------------------------- tracking
 class Tracker:
     """Aggregates nginx's JSON access log: who requested which manifest, and which blob fetches failed."""
@@ -484,6 +498,22 @@ class Tracker:
             ids = list(fails) if ident == "*" else [ident]
             return [dict(zip(("t", "ip", "status", "repo", "digest", "took"), row), source=i)
                     for i in ids for row in fails.get(i, [])]
+
+    def clear_failures(self, ident):
+        """Forget the failed requests of one registry (or all with `*`): the details list and the failure counts."""
+        with self.lock:
+            stats = self.state["stats"]
+            ids = set(self.state["failures"]) | set(stats["totals"]) | set(stats["days"]) if ident == "*" else {ident}
+            cleared = sum(stats["totals"].get(i, [0] * 5)[4] for i in ids)
+            for i in ids:
+                self.state["failures"].pop(i, None)
+                if i in stats["totals"]:
+                    stats["totals"][i][4] = 0
+                for counts in stats["days"].get(i, {}).values():
+                    counts[4] = 0
+            self.dirty = True
+        self.save(force=True)
+        return cleared
 
     def stats_snapshot(self):
         with self.lock:
@@ -1273,6 +1303,21 @@ class AptStats:
             return [dict(zip(("t", "ip", "status", "uri", "cache", "method"), row), source=i)
                     for i in ids for row in fails.get(i, [])]
 
+    def clear_failures(self, ident):
+        """Forget the failed requests of one mirror (or all with `*`): the details list and the failure counts."""
+        with self.lock:
+            ids = set(self.state["failures"]) | set(self.state["totals"]) | set(self.state["days"]) if ident == "*" else {ident}
+            cleared = sum(self.state["totals"].get(i, [0] * 5)[4] for i in ids)
+            for i in ids:
+                self.state["failures"].pop(i, None)
+                if i in self.state["totals"]:
+                    self.state["totals"][i][4] = 0
+                for counts in self.state["days"].get(i, {}).values():
+                    counts[4] = 0
+            self.dirty = True
+        self.save(force=True)
+        return cleared
+
     def __init__(self, state_dir, log_path, host_to_id):
         self.log_path, self.host_to_id = log_path, host_to_id
         self.path = os.path.join(state_dir, "apt-stats.json")
@@ -1879,7 +1924,7 @@ def snapshot(wait_for=None):
             info["packages"] = [dict(p, activity=APT_STATS.summary(p["file"], client_names)) for p in info["packages"]]
         mirrors.append(info)
     base.update(
-        scanning=scanning, error=error, ttl=CACHE_TTL, clients=load_client_names(),
+        scanning=scanning, error=error, ttl=CACHE_TTL, clients=load_client_names(), version=APP_VERSION,
         ca_available=os.path.isfile(os.path.join(PUBLIC_CERT_DIR, "ca.crt")),
         ca_fingerprint=ca_fingerprint(),
         apt={"mirrors": mirrors, "port": apt_http_port(), "limit_bytes": apt_limit_bytes(),
@@ -2002,7 +2047,7 @@ class Handler(BaseHTTPRequestHandler):
         route = urlparse(self.path).path
         if route == "/api/refresh":
             return self._json(snapshot(start_scan(force=True)))
-        if route not in ("/api/delete", "/api/devices"):
+        if route not in ("/api/delete", "/api/devices", "/api/failures/clear"):
             return self._json({"error": "not found"}, 404)
         refused = self._authorise_change()
         if refused:
@@ -2016,6 +2061,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("request body must be a JSON object")
             if route == "/api/devices":
                 result = run_devices(req)
+                return self._json({"ok": True, "result": result, "snapshot": snapshot()})
+            if route == "/api/failures/clear":
+                result = run_clear_failures(req)
                 return self._json({"ok": True, "result": result, "snapshot": snapshot()})
             result = run_delete(req)
         except NotFound as exc:

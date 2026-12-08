@@ -36,6 +36,14 @@ jobs:
             type=semver,pattern={{version}}
             type=raw,value=${{ github.event.inputs.tags }},enable=${{ github.event_name == 'workflow_dispatch' }}
       -
+        name: Work out the version
+        id: version
+        run: |
+          # A tag build shows the tag without its leading "v" (as in the image tags);
+          # a manual run shows the commit it was built from.
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then v="${GITHUB_REF_NAME#v}"; else v="dev-${GITHUB_SHA::7}"; fi
+          echo "value=${v}" >> "$GITHUB_OUTPUT"
+      -
         name: Set up QEMU
         uses: docker/setup-qemu-action@v4
       -
@@ -60,4 +68,6 @@ jobs:
         with:
           platforms: ${{ env.BUILD_PLATFORMS }}
           push: true
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.value }}
           tags: ${{ steps.meta.outputs.tags }}
