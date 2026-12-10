@@ -23,7 +23,9 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/tls.sh
 
 # Shown in the web UI footer. Set by the build (the git tag); "dev" for a plain local build.
 ARG APP_VERSION=dev
-ENV APP_VERSION=${APP_VERSION}
+ARG APP_VERSION_URL=
+ENV APP_VERSION=${APP_VERSION} \
+    APP_VERSION_URL=${APP_VERSION_URL}
 
 EXPOSE 80 443 8080
 VOLUME ["/data", "/certs"]

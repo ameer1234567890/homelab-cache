@@ -38,6 +38,9 @@ PORT = int(os.environ.get("PORT", "8080"))
 ALLOW_DELETE = os.environ.get("UI_ALLOW_DELETE", "true").strip().lower() not in ("0", "false", "no", "off")
 ADMIN_TOKEN = os.environ.get("UI_ADMIN_TOKEN", "")
 APP_VERSION = os.environ.get("APP_VERSION", "").strip() or "dev"
+APP_VERSION_URL = os.environ.get("APP_VERSION_URL", "").strip()
+if not APP_VERSION_URL.startswith(("https://", "http://")):
+    APP_VERSION_URL = ""  # only ever link to a web page
 LOG_MAX_BYTES = int(os.environ.get("ACCESS_LOG_MAX_MB", "20")) * 1024 * 1024
 
 MAX_JSON_BYTES = 4 * 1024 * 1024
@@ -1925,6 +1928,7 @@ def snapshot(wait_for=None):
         mirrors.append(info)
     base.update(
         scanning=scanning, error=error, ttl=CACHE_TTL, clients=load_client_names(), version=APP_VERSION,
+        version_url=APP_VERSION_URL,
         ca_available=os.path.isfile(os.path.join(PUBLIC_CERT_DIR, "ca.crt")),
         ca_fingerprint=ca_fingerprint(),
         apt={"mirrors": mirrors, "port": apt_http_port(), "limit_bytes": apt_limit_bytes(),

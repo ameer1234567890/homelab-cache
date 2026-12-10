@@ -697,7 +697,10 @@
   }
 
   function renderFoot() {
-    const ver = state.data && state.data.version ? `<span class="ver">Version ${esc(state.data.version)}</span>` : '';
+    const d = state.data || {};
+    const label = d.version && (d.version_url
+      ? `<a href="${esc(d.version_url)}" target="_blank" rel="noopener">${esc(d.version)}</a>` : esc(d.version));
+    const ver = d.version ? `<span class="ver">Version ${label}</span>` : '';
     $('#foot').innerHTML = footNote() + ver;
   }
 
