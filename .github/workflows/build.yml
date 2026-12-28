@@ -78,3 +78,29 @@ jobs:
             APP_VERSION=${{ steps.version.outputs.value }}
             APP_VERSION_URL=${{ steps.version.outputs.url }}
           tags: ${{ steps.meta.outputs.tags }}
+
+  release:
+    # Publish a GitHub Release for a pushed tag, once the images are built and pushed.
+    # Manual runs build an image only and never create a release.
+    needs: docker
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      -
+        name: Create the release
+        run: |
+          # A re-run of the workflow must not fail, or overwrite notes you have edited by hand.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, leaving it as it is."
+            exit 0
+          fi
+          # A tag with a suffix (v1.2.0-rc.1) is a pre-release: it is flagged as one and never becomes "latest".
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes "${flags[@]}"

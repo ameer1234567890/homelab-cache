@@ -61,6 +61,14 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 The GitHub Actions workflow (`.github/workflows/build.yml`) does this automatically for every pushed tag, publishing multi-architecture images to both Docker Hub and `ghcr.io/ameer1234567890/homelab-cache`. Docker Hub needs the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets; ghcr.io uses the built-in `GITHUB_TOKEN`, so it needs no setup. You can also run the workflow by hand from the Actions tab and give it a tag name.
 
+To make a release, push a tag:
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0
+```
+
+After the images are published, the workflow also creates a GitHub Release for that tag, with notes generated from the pull requests and commits since the previous tag. A tag with a suffix, such as `v1.2.0-rc.1`, is marked as a pre-release and never becomes the latest release. Re-running the workflow leaves an existing release alone, so notes you have edited stay. Runs started by hand build an image only and create no release. Edit the notes on GitHub afterwards if you want to reword them.
+
 `.dockerignore` keeps `.env`, `credentials.env`, `certs/` and `data/` out of the build, so they cannot end up in a published layer.
 
 ## Your certificate
