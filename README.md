@@ -44,6 +44,14 @@ docker compose up -d
 
 Docker Compose only pulls an image when it is not already on the machine, so after a local build under the same name it runs your build. Run `docker compose pull` to go back to the published one. The cache binary is taken from `registry:3` by default. To use another release, such as the older 2.x line, add `--build-arg REGISTRY_BASE_IMAGE=registry:2` to the build.
 
+### Running the tests
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+The tests use only the Python standard library, so there is nothing to install, and they run in under a second. They cover the parts that matter most: reading the access logs into statistics, the failed-request report and clearing it, deleting from the cache (shared layers must survive), and the web server's checks in front of every route that changes something. They work in scratch folders and never touch your `data/` or state. `.github/workflows/tests.yml` runs them on every push and pull request, together with ShellCheck on the scripts, a syntax check of `app.js` and a lint of the workflows.
+
 ### Publishing it
 
 ```bash
@@ -67,7 +75,7 @@ To make a release, push a tag:
 git tag v1.2.0 && git push origin v1.2.0
 ```
 
-After the images are published, the workflow also creates a GitHub Release for that tag, with notes generated from the pull requests and commits since the previous tag. A tag with a suffix, such as `v1.2.0-rc.1`, is marked as a pre-release and never becomes the latest release. Re-running the workflow leaves an existing release alone, so notes you have edited stay. Runs started by hand build an image only and create no release. Edit the notes on GitHub afterwards if you want to reword them.
+After the images are published and the tests have passed on the tagged commit, the workflow also creates a GitHub Release for that tag, with notes generated from the pull requests and commits since the previous tag. A tag with a suffix, such as `v1.2.0-rc.1`, is marked as a pre-release and never becomes the latest release. Re-running the workflow leaves an existing release alone, so notes you have edited stay. If the tests fail, the images are still published (they are built in parallel) but no release is created: fix the problem, delete the tag, and tag again. Runs started by hand build an image only and create no release and run no tests. Edit the notes on GitHub afterwards if you want to reword them.
 
 `.dockerignore` keeps `.env`, `credentials.env`, `certs/` and `data/` out of the build, so they cannot end up in a published layer.
 

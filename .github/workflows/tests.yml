@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: ['**']        # branches only: a tag push runs these through build.yml, ahead of the release
+  workflow_call:            # build.yml runs this on a tagged commit before it creates the release
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Check out
+        uses: actions/checkout@v6
+      -
+        name: Run the tests
+        # Standard library only, so there is nothing to install. An unclosed file fails the run.
+        run: python3 -W error::ResourceWarning -m unittest discover -s tests -v
+
+  lint:
+    name: Scripts, UI and workflows
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Check out
+        uses: actions/checkout@v6
+      -
+        name: Shell scripts
+        run: shellcheck --severity=warning container/*.sh client/setup.sh
+      -
+        name: UI script syntax
+        run: node --check ui/static/app.js
+      -
+        name: Workflows
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color

@@ -15,6 +15,14 @@ env:
   BUILD_PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
 
 jobs:
+  tests:
+    # The same checks that run on every push, repeated on the tagged commit: the release waits for them.
+    # Manual runs build an image only, so they skip this.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   docker:
     runs-on: ubuntu-latest
     permissions:
@@ -80,9 +88,9 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
 
   release:
-    # Publish a GitHub Release for a pushed tag, once the images are built and pushed.
+    # Publish a GitHub Release for a pushed tag, once the images are built and pushed and the tests pass.
     # Manual runs build an image only and never create a release.
-    needs: docker
+    needs: [docker, tests]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:

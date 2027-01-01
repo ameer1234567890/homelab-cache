@@ -39,6 +39,7 @@ fi
 APT_DIR="${APT_DIR:-$DATA/.apt-cache}"   # a dot folder, so the UI does not mistake it for a registry
 APT_INDEX_TTL="${APT_INDEX_TTL:-5m}"
 APT_PACKAGE_TTL="${APT_PACKAGE_TTL:-30d}"
+# shellcheck disable=SC2154  # val is set by the eval below, which shellcheck cannot follow
 for v in APT_INDEX_TTL APT_PACKAGE_TTL; do
   eval "val=\${$v}"
   printf '%s\n' "$val" | grep -Eq '^[0-9]+(ms|s|m|h|d|w|M|y)$' \
