@@ -16,14 +16,17 @@ env:
 
 jobs:
   tests:
-    # The same checks that run on every push, repeated on the tagged commit: the release waits for them.
-    # Manual runs build an image only, so they skip this.
+    # The same checks that run on every push, repeated on the tagged commit: nothing is published
+    # (images or release) until they pass. Manual runs skip this and build an image as before.
     if: github.event_name == 'push' && github.ref_type == 'tag'
     uses: ./.github/workflows/tests.yml
     permissions:
       contents: read
 
   docker:
+    # Wait for the tests on a tag. When they were skipped (a manual run) the build goes ahead; when they failed it does not.
+    needs: tests
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -88,7 +91,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
 
   release:
-    # Publish a GitHub Release for a pushed tag, once the images are built and pushed and the tests pass.
+    # Publish a GitHub Release for a pushed tag, once the images are built and pushed (which itself waits for the tests).
     # Manual runs build an image only and never create a release.
     needs: [docker, tests]
     if: github.event_name == 'push' && github.ref_type == 'tag'

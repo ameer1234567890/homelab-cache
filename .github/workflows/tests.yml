@@ -3,8 +3,8 @@ name: Tests
 on:
   pull_request:
   push:
-    branches: ['**']        # branches only: a tag push runs these through build.yml, ahead of the release
-  workflow_call:            # build.yml runs this on a tagged commit before it creates the release
+    branches: ['**']        # branches only: a tag push runs these through build.yml, ahead of publishing
+  workflow_call:            # build.yml runs this on a tagged commit before it publishes anything
 
 permissions:
   contents: read

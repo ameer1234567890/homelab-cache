@@ -75,7 +75,7 @@ To make a release, push a tag:
 git tag v1.2.0 && git push origin v1.2.0
 ```
 
-After the images are published and the tests have passed on the tagged commit, the workflow also creates a GitHub Release for that tag, with notes generated from the pull requests and commits since the previous tag. A tag with a suffix, such as `v1.2.0-rc.1`, is marked as a pre-release and never becomes the latest release. Re-running the workflow leaves an existing release alone, so notes you have edited stay. If the tests fail, the images are still published (they are built in parallel) but no release is created: fix the problem, delete the tag, and tag again. Runs started by hand build an image only and create no release and run no tests. Edit the notes on GitHub afterwards if you want to reword them.
+After the tests have passed and the images are published, the workflow also creates a GitHub Release for that tag, with notes generated from the pull requests and commits since the previous tag. A tag with a suffix, such as `v1.2.0-rc.1`, is marked as a pre-release and never becomes the latest release. Re-running the workflow leaves an existing release alone, so notes you have edited stay. The images are built only after the tests pass on the tagged commit. If they fail, nothing is published (no images, no `:latest`, no release): fix the problem, delete the tag and tag again. Runs started by hand skip the tests, build an image and create no release. Edit the notes on GitHub afterwards if you want to reword them.
 
 `.dockerignore` keeps `.env`, `credentials.env`, `certs/` and `data/` out of the build, so they cannot end up in a published layer.
 
